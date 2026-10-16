@@ -22,14 +22,22 @@ class Fonts:
 # --- text: dibuja texto y devuelve el rectangulo ocupado ---
 #   size  -> cual fuente usar ("title", "big", "mid", "small", "tiny")
 #   center-> si True, (x,y) es el centro; si False, la esquina superior izq.
-def text(surf, fonts, msg, size, x, y, color=TEXT, center=False):
+def text(surf, fonts, msg, size, x, y, color=TEXT, center=False,
+         center_y=False, align_right=False):
     f = getattr(fonts, size)
     img = f.render(msg, True, color)
     rect = img.get_rect()
     if center:
         rect.center = (x, y)
     else:
-        rect.topleft = (x, y)
+        if align_right:
+            rect.right = x
+        else:
+            rect.left = x
+        if center_y:
+            rect.centery = y
+        else:
+            rect.top = y
     surf.blit(img, rect)
     return rect
 
