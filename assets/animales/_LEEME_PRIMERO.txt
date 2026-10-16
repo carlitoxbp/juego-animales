@@ -1,0 +1,63 @@
+================================================================
+ assets\animales\  -  SPRITES DE ANIMALES (por direccion)
+================================================================
+
+Cada animal tiene su carpeta, y adentro una CARPETA POR MOVIMIENTO y una
+CARPETA POR ESTADO:
+
+  assets\animales\<animal>\
+      arriba\       <- frames cuando camina hacia ARRIBA
+      abajo\        <- frames cuando camina hacia ABAJO
+      derecha\      <- frames LATERALES (mirando a la derecha)
+      icono\        <- (opcional) 1 imagen para menus y HUD
+      daño\         <- frames de ATAQUE (cuando pega)
+      dañorecibido\ <- frames de DAÑO RECIBIDO (cuando lo golpean)
+      muerte\       <- frames de MUERTE (cuando cae)
+
+En cada carpeta, pon los frames numerados en orden:
+      1.png, 2.png, 3.png, 4.png ...
+Con un solo 1.png ya alcanza; mas frames = animacion mas fluida.
+
+El juego detecta la direccion del movimiento y lee SOLO la carpeta que
+corresponde. La PRIORIDAD de animacion es:
+      muerte  >  dañorecibido  >  daño (ataque)  >  caminar
+Es decir: si esta muriendo, usa "muerte\"; si no, si recibio un golpe usa
+"dañorecibido\"; si no, si esta atacando usa "daño\"; si no, camina y usa
+la carpeta de la direccion.
+
+--------------------- AHORRO DE ESPACIO (izq/der) ---------------------
+NO hace falta una carpeta "izquierda". Usa SOLO "derecha\" con el dibujo
+mirando a la derecha; el juego lo VOLTEA solo cuando el animal camina
+hacia la izquierda. Asi no duplicas los sprites.
+
+(Si igual creas una carpeta "izquierda\", el juego la usaria tal cual para
+ese lado. Pero no es necesario.)
+
+------------------------------ REGLAS ------------------------------
+- PNG con fondo TRANSPARENTE.
+- El dibujo mira hacia ESA direccion:
+    arriba\  -> mirando hacia arriba
+    abajo\   -> mirando hacia abajo
+    derecha\ -> mirando a la derecha (se usa para izq y der)
+- Los frames de ESTADO (daño\ dañorecibido\ muerte\) se dibujan mirando a
+  la DERECHA; el juego los voltea solo si el animal mira a la izquierda.
+- Cualquier tamano sirve: se reescala automaticamente.
+  Mira el _LEEME.txt de cada animal para el tamano sugerido.
+- Extensiones: .png .bmp .jpg .jpeg .gif
+- Cierra y abre el juego para tomar los cambios.
+
+------------------------------ NOTAS -------------------------------
+- Si una direccion esta VACIA, el juego dibuja la forma por defecto
+  para esa direccion. No hay error.
+- Los archivos sueltos que esten directamente en la carpeta del animal
+  (ej: callejero\1.png) son solo un respaldo viejo: se IGNORAN si el
+  animal tiene carpetas de direccion.
+- El icono (para el menu de seleccion y el HUD) sale de "icono\" o, si
+  no hay, de assets\animales\<animal>.png.
+
+------------------------------ CODIGO ------------------------------
+- assets.py    -> busca y carga estas carpetas (custom_animal_frames_dir).
+- sprites.py   -> elige los frames segun la direccion (funcion get).
+- entities.py  -> calcula face_dir (arriba/abajo/izq/der) al moverse.
+
+================================================================

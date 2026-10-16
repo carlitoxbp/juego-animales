@@ -1,0 +1,32 @@
+========================================
+ PERRO CALLEJERO   (carpeta: callejero)
+========================================
+
+Pon los sprites en las CARPETAS DE DIRECCION de esta carpeta:
+
+  arriba\    abajo\    derecha\    icono\
+
+Cada carpeta con los frames numerados en orden: 1.png, 2.png, 3.png ...
+El juego lee la carpeta segun hacia donde camina el perro.
+
+IMPORTANTE (ahorra espacio): NO hagas carpeta "izquierda". Usa solo
+"derecha\" con el dibujo mirando a la DERECHA; el juego lo VOLTEA solo
+para la izquierda.
+
+- PNG con fondo TRANSPARENTE.
+- arriba\ mira hacia arriba, abajo\ hacia abajo, derecha\ a la derecha.
+- Tamano recomendado: ~44 px de alto (se reescala solo).
+- Con 1.png basta; mas frames = animacion mas fluida.
+- Cierra y abre el juego para ver los cambios.
+
+Si una direccion esta vacia, se dibuja la forma por defecto.
+Silueta por defecto: shape="dog" (en settings.py).
+
+- - - - - - - - - - - - - - - - - - - -
+ESTADOS (nuevas carpetas):
+  daño\         <- cuando ATACA (pega)
+  dañorecibido\ <- cuando LO GOLPEAN
+  muerte\       <- cuando CAE
+Los frames de estado se dibujan mirando a la DERECHA; el juego los
+voltea solo si el animal mira a la izquierda.
+Prioridad: muerte > dañorecibido > daño > caminar.

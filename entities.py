@@ -1,0 +1,407 @@
+# ============================================================================
+# entities.py - PERSONAJES Y PROYECTILES
+# ----------------------------------------------------------------------------
+# Define las clases que "viven" en el juego:
+#   Fighter    -> base comun (vida, movimiento, ataque, animacion)
+#   Player     -> el que controlas
+#   Enemy      -> enemigos (incluye al jefe)
+#   Ally       -> companeros capturados que pelean solos
+#   Projectile -> disparos (paloma, pez, ave, etc.)
+# ============================================================================
+
+import math
+import random
+import pygame
+from settings import ANIMALS, PLAY_RECT, NPCS, COIN_RADIUS, COIN_MAGNET
+
+
+# --- Helpers ---
+def clamp(v, lo, hi):
+    # Limita v al rango [lo, hi]
+    return max(lo, min(hi, v))
+
+
+def dist2(a, b):
+    # Distancia al cuadrado (mas rapido que la real; sirve para comparar)
+    dx = a.x - b.x
+    dy = a.y - b.y
+    return dx * dx + dy * dy
+
+
+def dir_from_vec(dx, dy):
+    # Devuelve la direccion cardinal ("arriba","abajo","izquierda","derecha")
+    # segun el mayor componente del vector de movimiento. En pantalla la Y
+    # crece hacia abajo, por eso dy>0 es "abajo".
+    if abs(dx) >= abs(dy):
+        return "derecha" if dx >= 0 else "izquierda"
+    return "abajo" if dy >= 0 else "arriba"
+
+
+# ============================================================================
+# Fighter: base de todos los "luchadores".
+# Copia las estadisticas del animal (ANIMALS[kind]) y guarda estado de juego.
+# ============================================================================
+class Fighter:
+    def __init__(self, kind, x, y, team="enemy"):
+        s = ANIMALS[kind]
+        # --- Estadisticas (tomadas del catalogo/escenario) ---
+        self.kind = kind
+        self.nombre = s["nombre"]
+        self.shape = s["shape"]
+        self.body = s["body"]
+        self.accent = s["accent"]
+        self.max_hp = float(s["hp"])
+        self.hp = self.max_hp
+        self.speed = s["speed"]
+        self.damage = s["damage"]
+        self.radius = s["radius"]
+        self.reach = s["reach"]
+        self.cooldown = s["cooldown"]
+        self.ranged = s["ranged"]
+        self.proj_speed = s["proj_speed"]
+        # --- Posicion y movimiento ---
+        self.x = float(x)
+        self.y = float(y)
+        self.vx = 0.0
+        self.vy = 0.0
+        self.facing = 0.0            # angulo hacia donde mira (apuntado)
+        self.face_dir = "abajo"      # direccion cardinal para la animacion
+        # --- Estado de combate/animacion ---
+        self.attack_timer = 0.0      # enfriamiento de ataque restante
+        self.anim = 0.0              # temporizador de animacion de golpe
+        self.hurt = 0.0              # tinte rojo al recibir dano
+        self.flash = 0.0             # destello blanco
+        self.team = team             # "player" / "enemy" / "ally"
+        self.dead = False
+        self.boss = False
+        self.moving = False          # se esta moviendo este cuadro?
+        self.anim_phase = 0.0        # acumulador para el frame de animacion
+        self.death_ticks = None      # ms en que murio (para la animacion de muerte)
+        self.coin_dropped = False    # ya solto sus monedas al morir?
+
+    @property
+    def alive(self):
+        return not self.dead and self.hp > 0
+
+    @property
+    def death_frame(self):
+        # Frame de la animacion de muerte, segun el tiempo real transcurrido.
+        if self.death_ticks is None:
+            return 0
+        return (pygame.time.get_ticks() - self.death_ticks) // 120
+
+    def take_damage(self, amount):
+        # Recibe dano; si llega a 0, muere
+        if self.dead:
+            return
+        self.hp -= amount
+        self.hurt = 1.0
+        self.flash = 1.0
+        self.anim_phase = 0.0        # reinicia la animacion (daño recibido)
+        if self.hp <= 0:
+            self.hp = 0
+            self.dead = True
+            self.death_ticks = pygame.time.get_ticks()
+
+    def can_attack(self):
+        return self.attack_timer <= 0
+
+    def start_attack(self):
+        # Reinicia el enfriamiento y dispara la animacion de golpe
+        self.attack_timer = self.cooldown
+        self.anim = 0.16
+        self.anim_phase = 0.0        # reinicia la animacion (golpe desde el frame 0)
+
+    def move_dir(self, dx, dy, dt):
+        # Mueve en la direccion (dx,dy) normalizada a velocidad*speed
+        mag = math.hypot(dx, dy)
+        if mag == 0:
+            self.vx = 0.0
+            self.vy = 0.0
+            self.moving = False
+            return
+        self.moving = True
+        dx /= mag
+        dy /= mag
+        self.x += dx * self.speed * dt
+        self.y += dy * self.speed * dt
+        self.facing = math.atan2(dy, dx)
+        self.face_dir = dir_from_vec(dx, dy)   # direccion para la animacion
+
+    def clamp_room(self):
+        # No deja salir de la habitacion
+        pr = PLAY_RECT
+        self.x = clamp(self.x, pr.left + self.radius, pr.right - self.radius)
+        self.y = clamp(self.y, pr.top + self.radius, pr.bottom - self.radius)
+
+    def tick_timers(self, dt):
+        # Avanza todos los temporizadores: caminata, enfriamiento, animaciones
+        self.anim_phase += dt * 9.0   # reloj de animacion (caminar / atacar / etc.)
+        if self.attack_timer > 0:
+            self.attack_timer -= dt
+        if self.anim > 0:
+            self.anim -= dt
+        if self.hurt > 0:
+            self.hurt = max(0.0, self.hurt - dt * 3.0)
+        if self.flash > 0:
+            self.flash = max(0.0, self.flash - dt * 6.0)
+
+
+# ============================================================================
+# Player: el jugador. Se mueve con las teclas y apunta con el mouse.
+# ============================================================================
+class Player(Fighter):
+    def __init__(self, kind, x, y):
+        super().__init__(kind, x, y, team="player")
+
+    def handle_input(self, dt, dx, dy, aim_pos):
+        # dx,dy = direccion de las teclas; aim_pos = posicion del mouse
+        self.move_dir(dx, dy, dt)
+        if aim_pos is not None:
+            ax = aim_pos[0] - self.x
+            ay = aim_pos[1] - self.y
+            if abs(ax) + abs(ay) > 4:
+                self.facing = math.atan2(ay, ax)   # mira hacia el mouse
+        self.clamp_room()
+
+
+# ============================================================================
+# Enemy: enemigo controlado por IA.
+#   Persigue al jugador, ataca de cerca o a distancia, tiene "empuje" (knock).
+# ============================================================================
+class Enemy(Fighter):
+    def __init__(self, kind, x, y, depth=0, boss=False):
+        super().__init__(kind, x, y, team="enemy")
+        # --- Si es jefe: mas vida, dano, tamanio; un poco mas lento ---
+        if boss:
+            self.boss = True
+            self.max_hp *= 3.2
+            self.hp = self.max_hp
+            self.damage *= 1.5
+            self.radius += 8
+            self.speed *= 0.85
+        # --- Escalado por profundidad de la sala (mas dificil mas adentro) ---
+        elif depth > 0:
+            self.max_hp *= 1.0 + depth * 0.12
+            self.hp = self.max_hp
+            self.damage *= 1.0 + depth * 0.08
+        # --- Estado de IA ---
+        self.wander = random.uniform(0, math.tau)    # direccion de deambuleo
+        self.wander_t = random.uniform(0.4, 1.4)     # tiempo hasta cambiar de rumbo
+        self.knock_x = 0.0                            # empuje recibido
+        self.knock_y = 0.0
+
+    def update(self, dt, player, projectiles):
+        self.tick_timers(dt)
+        self.moving = False
+        # Si no esta atacando ni siendo empujado, mira hacia "adelante"
+        if self.anim <= 0 and self.knock_x == 0 and self.knock_y == 0:
+            self.facing = 0
+        dx = player.x - self.x
+        dy = player.y - self.y
+        d = math.hypot(dx, dy) or 1.0
+
+        # --- Aplicar empuje (knockback) con friccion ---
+        if self.knock_x != 0 or self.knock_y != 0:
+            self.x += self.knock_x * dt
+            self.y += self.knock_y * dt
+            self.knock_x *= 0.86
+            self.knock_y *= 0.86
+            if abs(self.knock_x) < 8:
+                self.knock_x = 0.0
+            if abs(self.knock_y) < 8:
+                self.knock_y = 0.0
+
+        # --- Comportamiento si ataca a distancia ---
+        if self.ranged:
+            if d < self.reach:
+                self.facing = math.atan2(dy, dx)
+                if d > self.reach * 0.5:      # mantiene distancia
+                    self.move_dir(dx, dy, dt * 0.5)
+                if self.can_attack():
+                    self.start_attack()
+                    spread = random.uniform(-0.08, 0.08)   # leve dispersion
+                    self._shoot(player, spread, projectiles)
+            else:
+                # Deambula cuando el jugador esta lejos
+                self.wander_t -= dt
+                if self.wander_t <= 0:
+                    self.wander = random.uniform(0, math.tau)
+                    self.wander_t = random.uniform(0.5, 1.6)
+                self.move_dir(math.cos(self.wander), math.sin(self.wander), dt * 0.6)
+        # --- Comportamiento cuerpo a cuerpo ---
+        else:
+            self.facing = math.atan2(dy, dx)
+            if d > self.radius + player.radius + 2:   # se acerca
+                self.move_dir(dx, dy, dt)
+            elif self.can_attack():                    # golpea
+                self.start_attack()
+                player.take_damage(self.damage)
+
+        self._separate(player)   # evita superponerse con el jugador
+        self.clamp_room()
+
+    def _shoot(self, player, spread, projectiles):
+        # Dispara un proyectil hacia el jugador (con dispersion)
+        ang = math.atan2(player.y - self.y, player.x - self.x) + spread
+        projectiles.append(
+            Projectile(self.x, self.y, ang, self.proj_speed, self.damage, "enemy", self.accent)
+        )
+
+    def _separate(self, other):
+        # Empuja suavemente si esta demasiado cerca de "other"
+        dx = self.x - other.x
+        dy = self.y - other.y
+        d = math.hypot(dx, dy)
+        min_d = self.radius + other.radius
+        if 0 < d < min_d:
+            push = (min_d - d) / d * 0.5
+            self.x += dx * push
+            self.y += dy * push
+
+
+# ============================================================================
+# Ally: animal capturado que pelea de tu lado, controlado por IA.
+# ============================================================================
+class Ally(Fighter):
+    def __init__(self, kind, x, y):
+        super().__init__(kind, x, y, team="ally")
+        self.retarget = 0.0    # tiempo hasta buscar otro objetivo
+        self.target = None     # enemigo actual
+
+    def update(self, dt, player, enemies, projectiles):
+        self.tick_timers(dt)
+        self.moving = False
+        # --- Elegir objetivo cada 0.4s (el mas cercano) ---
+        self.retarget -= dt
+        if self.retarget <= 0 or self.target is None or not self.target.alive:
+            self.retarget = 0.4
+            self.target = self._nearest(player, enemies)
+
+        tgt = self.target
+        if tgt is not None:
+            dx = tgt.x - self.x
+            dy = tgt.y - self.y
+            d = math.hypot(dx, dy) or 1.0
+            self.facing = math.atan2(dy, dx)
+            stop = self.radius + tgt.radius + max(0, self.reach - self.radius * 2) * 0.5
+            # --- Si ataca a distancia ---
+            if self.ranged:
+                if d > self.reach:
+                    self.move_dir(dx, dy, dt)
+                elif d < self.reach * 0.6:
+                    self.move_dir(-dx, -dy, dt * 0.6)   # se aleja si esta muy cerca
+                if self.can_attack():
+                    self.start_attack()
+                    ang = math.atan2(dy, dx) + random.uniform(-0.06, 0.06)
+                    projectiles.append(
+                        Projectile(self.x, self.y, ang, self.proj_speed, self.damage, "ally", self.accent)
+                    )
+            # --- Si ataca cuerpo a cuerpo ---
+            else:
+                if d > stop:
+                    self.move_dir(dx, dy, dt)
+                elif self.can_attack():
+                    self.start_attack()
+                    tgt.take_damage(self.damage)
+                    tgt.knock_x = math.cos(self.facing) * 90   # empuja al enemigo
+                    tgt.knock_y = math.sin(self.facing) * 90
+        else:
+            # Sin enemigos: sigue al jugador si esta lejos
+            dx = player.x - self.x
+            dy = player.y - self.y
+            d = math.hypot(dx, dy)
+            if d > 90:
+                self.move_dir(dx, dy, dt)
+                self.facing = math.atan2(dy, dx)
+
+        self.clamp_room()
+
+    def _nearest(self, player, enemies):
+        # Devuelve el enemigo vivo mas cercano
+        best = None
+        best_d = 1e9
+        for e in enemies:
+            if not e.alive:
+                continue
+            d = (e.x - self.x) ** 2 + (e.y - self.y) ** 2
+            if d < best_d:
+                best_d = d
+                best = e
+        return best
+
+
+# ============================================================================
+# Projectile: disparo que viaja en linea recta y hace dano al chocar.
+# ============================================================================
+class Projectile:
+    def __init__(self, x, y, ang, speed, damage, team, color):
+        self.x = float(x)
+        self.y = float(y)
+        self.vx = math.cos(ang) * speed
+        self.vy = math.sin(ang) * speed
+        self.damage = damage
+        self.team = team          # de quien es (no golpea a su propio equipo)
+        self.color = color
+        self.radius = 6
+        self.life = 1.6           # segundos de vida
+        self.dead = False
+
+    def update(self, dt):
+        self.x += self.vx * dt
+        self.y += self.vy * dt
+        self.life -= dt
+        # Muere al agotar su vida o al salir de la habitacion
+        pr = PLAY_RECT
+        if self.life <= 0 or self.x < pr.left or self.x > pr.right or self.y < pr.top or self.y > pr.bottom:
+            self.dead = True
+
+
+# ============================================================================
+# Coin: moneda que sueltan los enemigos al morir. Se recoge al pasar cerca.
+# ============================================================================
+class Coin:
+    def __init__(self, x, y, value=1):
+        self.x = float(x)
+        self.y = float(y)
+        self.value = value
+        self.radius = COIN_RADIUS
+        self.t = random.uniform(0, math.tau)   # fase del vaiven
+        self.dead = False
+
+    def update(self, dt, player):
+        self.t += dt * 4.0
+        dx = player.x - self.x
+        dy = player.y - self.y
+        d = math.hypot(dx, dy)
+        # Iman: de cerca la moneda se va acercando sola al jugador
+        if 0 < d < COIN_MAGNET:
+            pull = (1 - d / COIN_MAGNET) * 420 * dt
+            self.x += dx / d * pull
+            self.y += dy / d * pull
+        if d < player.radius + self.radius:
+            self.dead = True
+
+
+# ============================================================================
+# NPC: personaje amistoso (estatico). Algunos son tiendas ("mercader").
+# ============================================================================
+class NPC:
+    def __init__(self, tipo, x, y):
+        self.tipo = tipo
+        self.data = NPCS[tipo]
+        self.x = float(x)
+        self.y = float(y)
+        self.radius = 16
+        self.t = random.uniform(0, math.tau)   # para el balanceo del globo
+
+    @property
+    def tienda(self):
+        return self.data.get("tienda", False)
+
+    @property
+    def nombre(self):
+        return self.data.get("nombre", "NPC")
+
+    def update(self, dt):
+        self.t += dt * 3.0
