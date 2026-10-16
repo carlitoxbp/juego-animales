@@ -189,16 +189,6 @@ def _trash(surf, x, y, rng):
     pygame.draw.circle(surf, (220, 200, 90), (x + 6, y + 4), 2)
 
 
-def _puddle(surf, x, y, rng):
-    # Charco (elipse semitransparente)
-    w = rng.randint(40, 90)
-    h = rng.randint(20, 40)
-    s = pygame.Surface((w, h), pygame.SRCALPHA)
-    pygame.draw.ellipse(s, (40, 52, 70, 150), s.get_rect())
-    pygame.draw.ellipse(s, (70, 96, 128, 120), s.get_rect().inflate(-8, -6))
-    surf.blit(s, (x - w // 2, y - h // 2))
-
-
 DECOR_CACHE = {}   # cache de decoracion por sala
 
 
@@ -227,9 +217,6 @@ def room_decor(room):
     # basura
     for _ in range(rng.randint(0, 3)):
         items.append(("trash", rng.randint(pr.left + 60, pr.right - 60), rng.randint(pr.top + 60, pr.bottom - 60), rng))
-    # charcos
-    for _ in range(rng.randint(0, 3)):
-        items.append(("puddle", rng.randint(pr.left + 70, pr.right - 70), rng.randint(pr.top + 70, pr.bottom - 70), rng))
     DECOR_CACHE[key] = items
     return items
 
@@ -246,5 +233,3 @@ def draw_decor(surf, room):
             _manhole(surf, it[1], it[2], it[3])
         elif kind == "trash":
             _trash(surf, it[1], it[2], it[3])
-        elif kind == "puddle":
-            _puddle(surf, it[1], it[2], it[3])
