@@ -17,6 +17,7 @@ from settings import (
     ANIMALS, GANG, TEAM_MAX, CAPTURE_RANGE, CAPTURE_HP_FRAC,
     SHOP_ITEMS, SHOP_RANGE, COIN_MIN, COIN_MAX, BOSS_COINS,
     DASH_COOLDOWN, DASH_DAMAGE, DASH_KNOCK, DASH_REACH,
+    BOSS_SHOT_COLOR,
 )
 import art
 import world as worldmod
@@ -809,6 +810,20 @@ class Game:
         s.blit(img, rect)
         if f.boss:
             pygame.draw.circle(s, GOLD, (int(f.x), int(feet_y - f.radius * 1.4)), int(f.radius * 1.6), 3)
+            # Telegraph de la habilidad: el jefe se detiene y carga (anillo que
+            # se cierra + brillo creciente) antes de lanzar el proyectil.
+            if getattr(f, "charge_t", 0.0) > 0:
+                total = max(0.001, getattr(f, "charge_total", 1.0))
+                prog = min(1.0, max(0.0, 1.0 - f.charge_t / total))
+                cx, cy = int(f.x), int(f.y - f.radius * 0.4)
+                outer = int(f.radius * 3.4)
+                ring = pygame.Surface((outer * 2, outer * 2), pygame.SRCALPHA)
+                pygame.draw.circle(ring, (*BOSS_SHOT_COLOR, 150), (outer, outer), outer, 4)
+                pulse = int(f.radius * (1.6 + 0.9 * math.sin(pygame.time.get_ticks() / 60)))
+                pygame.draw.circle(ring, (*BOSS_SHOT_COLOR, 190), (outer, outer), pulse, 3)
+                pygame.draw.circle(ring, (255, 210, 150, int(120 * prog)),
+                                   (outer, outer), int(f.radius * 3.4 * prog))
+                s.blit(ring, ring.get_rect(center=(cx, cy)))
         show_bar = (not is_player) and (not f.dead) and f.hp < f.max_hp
         if show_bar:
             color = HP_ALLY if f.team == "ally" else HP_RED

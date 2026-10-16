@@ -63,7 +63,7 @@ ANIMALS = {
     # --- Perro callejero: equilibrado, el "heroe" por defecto ---
     "callejero": dict(
         nombre="Perro Callejero", shape="dog",
-        hp=130, speed=205, damage=18, radius=15, reach=66, cooldown=0.40,
+        hp=130, speed=205, damage=38, radius=15, reach=66, cooldown=0.40,
         ranged=False, proj_speed=0, body=(170, 122, 76), accent=(98, 68, 42),
         dash=True,
         desc="Fiel y equilibrado. Buen dano y buen aguante. Dash [SHIFT].",
@@ -142,30 +142,43 @@ GANG = ["galgo", "callejero", "mastin"]
 STREET_POOL = ["rata", "rata", "gato", "paloma", "callejero"]
 
 # --- Reglas de captura ---
-TEAM_MAX = 4            # maximo de animales en tu equipo
-CAPTURE_RANGE = 58      # distancia a la que podes capturar (px)
-CAPTURE_HP_FRAC = 0.35  # hay que bajarle la vida a este % (o menos) para capturar
+TEAM_MAX = 10            # maximo de animales en tu equipo
+CAPTURE_RANGE = 78      # distancia a la que podes capturar (px)
+CAPTURE_HP_FRAC = 1.35  # hay que bajarle la vida a este % (o menos) para capturar
 
 # ============================================================================
 # DASH - habilidad activa de los perros (tecla SHIFT o Q)
 #   Embestida rapida: dano en el impacto + invulnerabilidad breve
 # ============================================================================
-DASH_COOLDOWN = 2.6     # segundos hasta poder volver a dasear
+DASH_COOLDOWN = 0.6     # segundos hasta poder volver a dasear
 DASH_TIME = 0.16        # duracion del dash (s)
 DASH_SPEED = 820        # velocidad de la embestida (px/s)
-DASH_DAMAGE = 34        # dano de la embestida
+DASH_DAMAGE = 64        # dano de la embestida
 DASH_KNOCK = 300        # empuje que aplica a lo que golpea
 DASH_REACH = 16         # px extra de radio para impactar
 DASH_INVULN = 0.06      # invulnerabilidad extra tras el dash (s)
+
+# ============================================================================
+# HABILIDAD DEL JEFE - se detiene a cargar y lanza un proyectil al jugador
+# ============================================================================
+BOSS_CHARGE_MIN = 0.5   # tiempo minimo de carga (s)
+BOSS_CHARGE_MAX = 1.0   # tiempo maximo de carga (s)
+BOSS_ABILITY_CD = 0.5   # enfriamiento entre usos (s)
+BOSS_ABILITY_RANGE = 460  # solo la usa si el jugador esta dentro de esta distancia
+BOSS_ABILITY_MIN = 120  # ...y fuera de esta otra (a corta distancia pelea a melee)
+BOSS_SHOT_DAMAGE = 30   # dano del proyectil del jefe
+BOSS_SHOT_SPEED = 330   # velocidad del proyectil (px/s)
+BOSS_SHOT_SIZE = 10     # radio del proyectil
+BOSS_SHOT_COLOR = (255, 96, 64)   # color del proyectil (naranja/rojo)
 
 # ============================================================================
 # ECONOMIA (monedas) - los enemigos sueltan monedas al morir
 # ============================================================================
 COIN_RADIUS = 7             # tamano de la moneda
 COIN_MAGNET = 95            # distancia a la que la moneda se acerca al jugador
-COIN_MIN = 1                # monedas minimas por enemigo comun
-COIN_MAX = 3                # monedas maximas por enemigo comun
-BOSS_COINS = 25             # monedas que suelta el jefe
+COIN_MIN = 50                # monedas minimas por enemigo comun
+COIN_MAX = 100                # monedas maximas por enemigo comun
+BOSS_COINS = 200             # monedas que suelta el jefe
 
 # ============================================================================
 # OBSTACULOS: cajas, cartones y basureros destructibles.

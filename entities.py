@@ -15,6 +15,9 @@ import pygame
 from settings import (
     ANIMALS, PLAY_RECT, NPCS, COIN_RADIUS, COIN_MAGNET, OBSTACLES,
     DASH_COOLDOWN, DASH_TIME, DASH_SPEED, DASH_INVULN,
+    BOSS_CHARGE_MIN, BOSS_CHARGE_MAX, BOSS_ABILITY_CD, BOSS_ABILITY_RANGE,
+    BOSS_ABILITY_MIN, BOSS_SHOT_DAMAGE, BOSS_SHOT_SPEED, BOSS_SHOT_SIZE,
+    BOSS_SHOT_COLOR,
 )
 
 
@@ -237,6 +240,10 @@ class Enemy(Fighter):
         self.wander_t = random.uniform(0.4, 1.4)     # tiempo hasta cambiar de rumbo
         self.knock_x = 0.0                            # empuje recibido
         self.knock_y = 0.0
+        # --- Habilidad especial (solo el jefe) ---
+        self.charge_t = 0.0        # tiempo de carga restante (0 = no esta cargando)
+        self.charge_total = 0.0    # duracion total de la carga actual
+        self.ability_cd = 0.0      # enfriamiento de la habilidad
 
     def update(self, dt, player, projectiles):
         self.tick_timers(dt)
@@ -258,6 +265,26 @@ class Enemy(Fighter):
                 self.knock_x = 0.0
             if abs(self.knock_y) < 8:
                 self.knock_y = 0.0
+
+        # --- Habilidad del jefe: se detiene, carga y lanza un proyectil ---
+        if self.boss:
+            self.ability_cd = max(0.0, self.ability_cd - dt)
+            if self.charge_t > 0:                    # cargando: se queda quieto
+                self.charge_t -= dt
+                self.facing = math.atan2(dy, dx)     # sigue apuntando al jugador
+                if self.charge_t <= 0:
+                    self._boss_blast(player, projectiles)
+                    self.ability_cd = BOSS_ABILITY_CD
+                self._separate(player)
+                self.clamp_room()
+                return
+            if self.ability_cd <= 0 and BOSS_ABILITY_MIN <= d <= BOSS_ABILITY_RANGE:
+                self.charge_t = random.uniform(BOSS_CHARGE_MIN, BOSS_CHARGE_MAX)
+                self.charge_total = self.charge_t
+                self.facing = math.atan2(dy, dx)
+                self._separate(player)
+                self.clamp_room()
+                return
 
         # --- Comportamiento si ataca a distancia ---
         if self.ranged:
@@ -294,6 +321,14 @@ class Enemy(Fighter):
         projectiles.append(
             Projectile(self.x, self.y, ang, self.proj_speed, self.damage, "enemy", self.accent)
         )
+
+    def _boss_blast(self, player, projectiles):
+        # Lanza el proyectil cargado hacia el jugador (grande y visible)
+        ang = math.atan2(player.y - self.y, player.x - self.x)
+        pr = Projectile(self.x, self.y, ang, BOSS_SHOT_SPEED,
+                        BOSS_SHOT_DAMAGE, "enemy", BOSS_SHOT_COLOR)
+        pr.radius = BOSS_SHOT_SIZE
+        projectiles.append(pr)
 
     def _separate(self, other):
         # Empuja suavemente si esta demasiado cerca de "other"
