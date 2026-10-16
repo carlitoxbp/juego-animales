@@ -12,7 +12,10 @@
 import math
 import random
 import pygame
-from settings import ANIMALS, PLAY_RECT, NPCS, COIN_RADIUS, COIN_MAGNET, OBSTACLES
+from settings import (
+    ANIMALS, PLAY_RECT, NPCS, COIN_RADIUS, COIN_MAGNET, OBSTACLES,
+    DASH_COOLDOWN, DASH_TIME, DASH_SPEED, DASH_INVULN,
+)
 
 
 # --- Helpers ---
@@ -91,8 +94,10 @@ class Fighter:
         return (pygame.time.get_ticks() - self.death_ticks) // 120
 
     def take_damage(self, amount):
-        # Recibe dano; si llega a 0, muere
+        # Recibe dano; si llega a 0, muere. Invulnerable (dash) no recibe dano.
         if self.dead:
+            return
+        if getattr(self, "invuln", 0.0) > 0:
             return
         self.hp -= amount
         self.hurt = 1.0
@@ -153,9 +158,51 @@ class Fighter:
 class Player(Fighter):
     def __init__(self, kind, x, y):
         super().__init__(kind, x, y, team="player")
+        self.dash_enabled = bool(ANIMALS[kind].get("dash", False))
+        self.dash_cd = 0.0          # enfriamiento de dash restante
+        self.dash_t = 0.0           # tiempo de dash restante
+        self.invuln = 0.0           # invulnerabilidad restante
+        self.dash_dir = (1.0, 0.0)  # direccion de la embestida
+        self.dash_seq = 0           # numero de dash (para no repetir golpes)
+
+    def can_dash(self):
+        return self.dash_enabled and not self.dead \
+            and self.dash_cd <= 0 and self.dash_t <= 0
+
+    def start_dash(self, dx=0.0, dy=0.0):
+        # Lanza la embestida hacia (dx,dy) o, sin direccion, hacia donde apunta
+        mag = math.hypot(dx, dy)
+        if mag > 0.01:
+            self.dash_dir = (dx / mag, dy / mag)
+        else:
+            self.dash_dir = (math.cos(self.facing), math.sin(self.facing))
+        self.dash_t = DASH_TIME
+        self.dash_cd = DASH_COOLDOWN
+        self.invuln = DASH_TIME + DASH_INVULN   # inmune durante (y un poco mas)
+        self.dash_seq += 1
+        self.moving = True
+        self.anim_phase = 0.0
+
+    def tick_timers(self, dt):
+        super().tick_timers(dt)
+        if self.dash_cd > 0:
+            self.dash_cd = max(0.0, self.dash_cd - dt)
+        if self.invuln > 0:
+            self.invuln = max(0.0, self.invuln - dt)
+        if self.dash_t > 0:
+            self.dash_t = max(0.0, self.dash_t - dt)
 
     def handle_input(self, dt, dx, dy, aim_pos):
         # dx,dy = direccion de las teclas; aim_pos = posicion del mouse
+        if self.dash_t > 0:
+            # Durante la embestida se ignora el teclado: avanza a DASH_SPEED
+            self.x += self.dash_dir[0] * DASH_SPEED * dt
+            self.y += self.dash_dir[1] * DASH_SPEED * dt
+            self.facing = math.atan2(self.dash_dir[1], self.dash_dir[0])
+            self.face_dir = dir_from_vec(self.dash_dir[0], self.dash_dir[1])
+            self.moving = True
+            self.clamp_room()
+            return
         self.move_dir(dx, dy, dt)
         if aim_pos is not None:
             ax = aim_pos[0] - self.x

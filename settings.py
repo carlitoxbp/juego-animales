@@ -15,7 +15,7 @@ TITLE = "Fauna Callejera"   # titulo de la ventana
 # --- Paleta de colores (tuplas RGB) ---
 BG = (24, 22, 30)           # color de fondo general
 FLOOR = (60, 56, 68)        # piso de la habitacion
-FLOOR_ALT = (54, 50, 62)    # piso alterno (patron de damero suave)
+FLOOR_ALT = (60, 56, 68)    # piso alterno (patron de damero suave)
 WALL = (32, 30, 40)         # paredes
 WALL_EDGE = (48, 45, 58)    # borde/relieve de las paredes
 DOOR = (196, 158, 74)       # puertas
@@ -57,6 +57,7 @@ PLAY_RECT = pygame.Rect(WALL_T, WALL_T, WIDTH - 2 * WALL_T, HEIGHT - 2 * WALL_T)
 #   proj_speed -> velocidad del proyectil (si ranged)
 #   body/accent-> colores base y de acento del sprite
 #   desc       -> descripcion para la pantalla de seleccion
+#   dash       -> True si tiene la habilidad de dash (solo jugable)
 # ============================================================================
 ANIMALS = {
     # --- Perro callejero: equilibrado, el "heroe" por defecto ---
@@ -64,21 +65,24 @@ ANIMALS = {
         nombre="Perro Callejero", shape="dog",
         hp=130, speed=205, damage=18, radius=15, reach=66, cooldown=0.40,
         ranged=False, proj_speed=0, body=(170, 122, 76), accent=(98, 68, 42),
-        desc="Fiel y equilibrado. Buen dano y buen aguante.",
+        dash=True,
+        desc="Fiel y equilibrado. Buen dano y buen aguante. Dash [SHIFT].",
     ),
     # --- Galgo: rapidisimo, fragil ---
     "galgo": dict(
         nombre="Galgo", shape="dog",
         hp=95, speed=268, damage=15, radius=14, reach=58, cooldown=0.26,
         ranged=False, proj_speed=0, body=(208, 182, 138), accent=(122, 98, 66),
-        desc="Rapidisimo y ataca seguido, pero es fragil.",
+        dash=True,
+        desc="Rapidisimo y ataca seguido, pero es fragil. Dash [SHIFT].",
     ),
     # --- Mastin: tanque lento y fuerte (tambien es el jefe) ---
     "mastin": dict(
         nombre="Mastin", shape="dog",
         hp=195, speed=152, damage=27, radius=18, reach=74, cooldown=0.62,
         ranged=False, proj_speed=0, body=(122, 112, 106), accent=(72, 66, 62),
-        desc="Tanque lento. Sus golpes son devastadores.",
+        dash=True,
+        desc="Tanque lento. Sus golpes son devastadores. Dash [SHIFT].",
     ),
     # --- Gato: agil ---
     "gato": dict(
@@ -141,6 +145,18 @@ STREET_POOL = ["rata", "rata", "gato", "paloma", "callejero"]
 TEAM_MAX = 4            # maximo de animales en tu equipo
 CAPTURE_RANGE = 58      # distancia a la que podes capturar (px)
 CAPTURE_HP_FRAC = 0.35  # hay que bajarle la vida a este % (o menos) para capturar
+
+# ============================================================================
+# DASH - habilidad activa de los perros (tecla SHIFT o Q)
+#   Embestida rapida: dano en el impacto + invulnerabilidad breve
+# ============================================================================
+DASH_COOLDOWN = 2.6     # segundos hasta poder volver a dasear
+DASH_TIME = 0.16        # duracion del dash (s)
+DASH_SPEED = 820        # velocidad de la embestida (px/s)
+DASH_DAMAGE = 34        # dano de la embestida
+DASH_KNOCK = 300        # empuje que aplica a lo que golpea
+DASH_REACH = 16         # px extra de radio para impactar
+DASH_INVULN = 0.06      # invulnerabilidad extra tras el dash (s)
 
 # ============================================================================
 # ECONOMIA (monedas) - los enemigos sueltan monedas al morir

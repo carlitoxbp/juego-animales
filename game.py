@@ -16,6 +16,7 @@ from settings import (
     TEXT, TEXT_DIM, WHITE, HP_BACK, HP_RED, HP_GREEN, HP_ALLY, GOLD, WALL_T, PLAY_RECT,
     ANIMALS, GANG, TEAM_MAX, CAPTURE_RANGE, CAPTURE_HP_FRAC,
     SHOP_ITEMS, SHOP_RANGE, COIN_MIN, COIN_MAX, BOSS_COINS,
+    DASH_COOLDOWN, DASH_DAMAGE, DASH_KNOCK, DASH_REACH,
 )
 import art
 import world as worldmod
@@ -155,6 +156,8 @@ class Game:
             elif self.state == PLAY:
                 if e.key == pygame.K_e:
                     self.try_capture()
+                elif e.key in (pygame.K_LSHIFT, pygame.K_RSHIFT, pygame.K_q):
+                    self.try_dash()
                 elif e.key == pygame.K_ESCAPE:
                     self.state = PAUSE
             elif self.state == PAUSE:
@@ -314,6 +317,11 @@ class Game:
         p.handle_input(dt, dx, dy, self.aim_pos())
         p.tick_timers(dt)
 
+        if self.headless and p.can_dash() and random.random() < 0.01:
+            self.try_dash()
+        if p.dash_t > 0:
+            self.dash_hit()
+
         if self.attack_pressed() and p.can_attack():
             self.player_attack()
 
@@ -443,6 +451,36 @@ class Game:
                     b.x += dx / d * push
                     b.y += dy / d * push
                     b.clamp_room()
+
+    # --- Habilidad de dash: embestida con dano e invulnerabilidad breve ---
+    def try_dash(self):
+        p = self.player
+        if self.state != PLAY or p is None or not p.can_dash():
+            return
+        dx, dy = self.movement()
+        p.start_dash(dx, dy)
+        self.shake = min(0.5, self.shake + 0.06)
+
+    # --- Durante el dash: golpea a todo lo que toque (una sola vez por dash) ---
+    def dash_hit(self):
+        p = self.player
+        hit = False
+        targets = self.cur.living() + [o for o in self.cur.obstacles if o.alive]
+        for t in targets:
+            if not t.alive or getattr(t, "_dash_mark", None) == p.dash_seq:
+                continue
+            dx = t.x - p.x
+            dy = t.y - p.y
+            reach = p.radius + DASH_REACH + t.radius
+            if dx * dx + dy * dy <= reach * reach:
+                t.take_damage(DASH_DAMAGE)
+                t._dash_mark = p.dash_seq
+                ang = math.atan2(dy, dx)
+                t.knock_x = math.cos(ang) * DASH_KNOCK
+                t.knock_y = math.sin(ang) * DASH_KNOCK
+                hit = True
+        if hit:
+            self.shake = min(0.5, self.shake + 0.2)
 
     # --- Ataque del jugador: proyectil si es "ranged", si no golpe melee ---
     def player_attack(self):
@@ -662,21 +700,40 @@ class Game:
             bob = math.sin(t) * 3
             body_col = n.data.get("body", (214, 170, 96))
             accent_col = n.data.get("accent", (150, 108, 52))
+            dark_col = tuple(max(0, c - 60) for c in body_col)
             r = n.radius
-            pygame.draw.circle(s, body_col, (x, int(y + bob)), r)
-            pygame.draw.circle(s, accent_col, (x, int(y + bob)), r - 3)
-            pygame.draw.circle(s, (255, 240, 210), (x + r // 2, int(y + bob - r // 4)), r // 3)
-            pygame.draw.circle(s, (20, 18, 24), (x + r // 2 + 2, int(y + bob - r // 4)), 1)
-            pygame.draw.circle(s, body_col, (x, int(y + bob - r)), r + 4)
-            pygame.draw.circle(s, accent_col, (x, int(y + bob - r)), r + 1)
+            cy = int(y + bob)
+            # Sombra
             shadow_w = r * 2
             shadow = pygame.Surface((shadow_w, shadow_w // 2), pygame.SRCALPHA)
             pygame.draw.ellipse(shadow, (0, 0, 0, 70), shadow.get_rect())
             s.blit(shadow, shadow.get_rect(center=(x, int(y + r - 2))))
+            # Cuerpo (torso con forma de abrigo)
+            bw = r + 4
+            bh = r + 8
+            body_rect = pygame.Rect(x - bw, cy - 2, bw * 2, bh)
+            pygame.draw.rect(s, body_col, body_rect, border_radius=8)
+            pygame.draw.rect(s, dark_col, body_rect, width=2, border_radius=8)
+            # Franja/acento central (ropa)
+            pygame.draw.rect(s, accent_col, (x - 2, cy + 2, 4, bh - 6), border_radius=2)
+            # Cuello
+            pygame.draw.rect(s, (222, 180, 140), (x - 4, cy - 6, 8, 6))
+            # Cabeza
+            head_r = r - 4
+            head_cy = body_rect.top - head_r + 2
+            pygame.draw.circle(s, (232, 192, 150), (x, head_cy), head_r)
+            pygame.draw.circle(s, dark_col, (x, head_cy), head_r, 2)
+            # Pelo
+            pygame.draw.arc(s, dark_col, (x - head_r, head_cy - head_r, head_r * 2, head_r * 2),
+                            math.radians(20), math.radians(160), max(2, head_r // 2))
+            # Ojos
+            eye_dx = max(2, head_r // 3)
+            pygame.draw.circle(s, (30, 26, 32), (x - eye_dx, head_cy - 1), 1)
+            pygame.draw.circle(s, (30, 26, 32), (x + eye_dx, head_cy - 1), 1)
             if n.tienda:
-                ui.text(s, self.fonts, "TIENDA [clic]", "tiny", x, int(y + bob - r - 24), GOLD, center=True)
+                ui.text(s, self.fonts, "TIENDA [clic]", "tiny", x, head_cy - head_r - 14, GOLD, center=True)
             else:
-                ui.text(s, self.fonts, "NPC", "tiny", x, int(y + bob - r - 24), TEXT_DIM, center=True)
+                ui.text(s, self.fonts, n.nombre, "tiny", x, head_cy - head_r - 14, TEXT_DIM, center=True)
 
         # Monedas
         for c in self.cur.coins:
@@ -694,10 +751,29 @@ class Game:
             self.draw_fighter(s, e)
         for a in self.allies:
             self.draw_fighter(s, a)
+        if self.player.dash_t > 0:
+            self.draw_dash(s, self.player)
         self.draw_fighter(s, self.player, is_player=True)
 
         if self.player.anim > 0:
             self.draw_swing(s, self.player)
+
+    # --- Efecto del dash: estela detras e impacto luminoso alrededor ---
+    def draw_dash(self, s, p):
+        ang = math.atan2(p.dash_dir[1], p.dash_dir[0])
+        r = int(p.radius * 1.5)
+        for i in range(1, 4):
+            off = i * 13
+            cx = int(p.x - math.cos(ang) * off)
+            cy = int(p.y - math.sin(ang) * off)
+            trail = pygame.Surface((r * 2, r * 2), pygame.SRCALPHA)
+            pygame.draw.circle(trail, (*p.accent, 110 - i * 28), (r, r), max(2, r - i * 3))
+            s.blit(trail, trail.get_rect(center=(cx, cy)))
+        ring = pygame.Surface((int(p.radius * 4.2), int(p.radius * 4.2)), pygame.SRCALPHA)
+        pygame.draw.circle(ring, (255, 255, 255, 90),
+                           (ring.get_width() // 2, ring.get_height() // 2),
+                           int(p.radius * 1.7), 3)
+        s.blit(ring, ring.get_rect(center=(int(p.x), int(p.y))))
 
     # --- Dibuja un luchador: sprite, sombra, marcador y barra de vida ---
     def draw_fighter(self, s, f, is_player=False):
@@ -719,6 +795,10 @@ class Game:
                           dmg, direction=d, state=state)
         if f.boss:
             img = pygame.transform.scale_by(img, 2)
+        # Parpadeo durante la invulnerabilidad del dash
+        if is_player and getattr(f, "invuln", 0.0) > 0:
+            img = img.copy()
+            img.set_alpha(170 if (pygame.time.get_ticks() // 55) % 2 else 70)
         rect = img.get_rect()
         feet_y = f.y + f.radius * 0.85
         rect.midbottom = (int(f.x), int(feet_y))
@@ -749,16 +829,30 @@ class Game:
     def draw_hud(self):
         s = self.screen
         f = self.player
-        panel = pygame.Rect(16, 16, 300, 74)
+        panel = pygame.Rect(16, 16, 300, 96)
         ui.panel(s, panel, fill=(20, 19, 26), border=(70, 66, 84), radius=10)
         icon = sprites.get_icon(f.kind)
         s.blit(icon, icon.get_rect(center=(panel.x + 34, panel.y + 37)))
-        ui.text(s, self.fonts, f.nombre, "small", panel.x + 64, panel.y + 8, TEXT)
-        bar = pygame.Rect(panel.x + 64, panel.y + 32, 210, 12)
+        ui.text(s, self.fonts, f.nombre, "small", panel.x + 64, panel.y + 6, TEXT)
+        bar = pygame.Rect(panel.x + 64, panel.y + 28, 210, 12)
         pygame.draw.rect(s, HP_BACK, bar, border_radius=5)
         pygame.draw.rect(s, HP_RED, pygame.Rect(bar.x, bar.y, int(bar.width * f.hp / f.max_hp), bar.height), border_radius=5)
         ui.text(s, self.fonts, f"{int(f.hp)}/{int(f.max_hp)}", "tiny", bar.x + 6, bar.y - 2, WHITE)
-        ui.text(s, self.fonts, f"Equipo {len(self.allies)}/{TEAM_MAX}   Capturados {self.captured}   Oro {self.gold}", "tiny", panel.x + 64, panel.y + 52, TEXT_DIM)
+        ui.text(s, self.fonts, f"Equipo {len(self.allies)}/{TEAM_MAX}   Capturados {self.captured}   Oro {self.gold}", "tiny", panel.x + 64, panel.y + 46, TEXT_DIM)
+
+        # Barra del dash (solo si el animal tiene la habilidad)
+        if getattr(f, "dash_enabled", False):
+            dbar = pygame.Rect(panel.x + 64, panel.y + 68, 210, 14)
+            ready = f.dash_cd <= 0
+            frac = 1.0 if ready else max(0.0, 1.0 - f.dash_cd / DASH_COOLDOWN)
+            pygame.draw.rect(s, HP_BACK, dbar, border_radius=5)
+            if frac > 0:
+                pygame.draw.rect(s, GOLD if ready else (120, 110, 70),
+                                 pygame.Rect(dbar.x, dbar.y, int(dbar.width * frac), dbar.height),
+                                 border_radius=5)
+            label = "DASH [SHIFT]" if ready else f"DASH {f.dash_cd:.1f}s"
+            ui.text(s, self.fonts, label, "tiny", dbar.centerx, dbar.centery,
+                    WHITE, center=True)
 
         ui.draw_minimap(s, self.fonts, self.rooms, (self.cur.gx, self.cur.gy))
 
