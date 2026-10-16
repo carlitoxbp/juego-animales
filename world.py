@@ -7,7 +7,7 @@
 # ============================================================================
 
 import random
-from settings import WIDTH, HEIGHT, WALL_T, STREET_POOL, NPCS
+from settings import WIDTH, HEIGHT, WALL_T, STREET_POOL, NPCS, OBSTACLES, OBSTACLE_COUNT_MIN, OBSTACLE_COUNT_MAX
 
 # --- Direcciones cardinales en la grilla (dx, dy) ---
 DIRS = {
@@ -31,6 +31,7 @@ class Room:
         self.enemies = []         # lista de enemigos de la sala
         self.npcs = []            # NPCs de la sala (mercader, viajero...)
         self.coins = []           # monedas caidas en el piso de la sala
+        self.obstacles = []       # obstaculos destructibles (cajas, basureros...)
         self.spawned = False      # ya se generaron sus enemigos?
         self.cleared = True       # la sala esta limpia (sin enemigos)?
         self.start = False        # es la sala inicial?
@@ -42,6 +43,36 @@ class Room:
         if self.spawned:
             return
         self.spawned = True
+
+        # Area jugable (dentro de las paredes)
+        pr = (WALL_T, WALL_T, WIDTH - 2 * WALL_T, HEIGHT - 2 * WALL_T)
+        placed = []
+
+        # --- Obstaculos destructibles (aparecen tambien en la sala inicial) ---
+        from entities import Obstacle
+        obs_count = random.randint(OBSTACLE_COUNT_MIN, OBSTACLE_COUNT_MAX)
+        door_spots = [door_rect(side) for side in self.neighbors]
+        for _ in range(obs_count):
+            kind = random.choice(list(OBSTACLES.keys()))
+            r = OBSTACLES[kind]["radius"]
+            x = y = None
+            for _ in range(40):
+                cx = random.uniform(pr[0] + 50 + r, pr[0] + pr[2] - 50 - r)
+                cy = random.uniform(pr[1] + 50 + r, pr[1] + pr[3] - 50 - r)
+                # Lejos del centro (spawn del jugador), de puertas y de otros cuerpos
+                if (cx - WIDTH / 2) ** 2 + (cy - HEIGHT / 2) ** 2 <= 140 ** 2:
+                    continue
+                if any(dr[0] - 30 < cx < dr[0] + dr[2] + 30 and
+                       dr[1] - 30 < cy < dr[1] + dr[3] + 30 for dr in door_spots):
+                    continue
+                if all((cx - px) ** 2 + (cy - py) ** 2 > (r + 55) ** 2 for px, py in placed):
+                    x, y = cx, cy
+                    break
+            if x is None:
+                continue
+            placed.append((x, y))
+            self.obstacles.append(Obstacle(kind, x, y))
+
         # La sala inicial nunca tiene enemigos
         if self.start:
             self.cleared = True
@@ -52,10 +83,6 @@ class Room:
         if self.boss:
             kinds.append("mastin")   # el jefe es un mastin
         from entities import Enemy
-
-        # Area jugable (dentro de las paredes)
-        pr = (WALL_T, WALL_T, WIDTH - 2 * WALL_T, HEIGHT - 2 * WALL_T)
-        placed = []
         # Coloca cada enemigo sin que se superpongan ni aparezcan sobre el jugador
         for i, kind in enumerate(kinds):
             is_boss = self.boss and i == len(kinds) - 1

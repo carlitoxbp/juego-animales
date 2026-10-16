@@ -12,7 +12,7 @@
 import math
 import random
 import pygame
-from settings import ANIMALS, PLAY_RECT, NPCS, COIN_RADIUS, COIN_MAGNET
+from settings import ANIMALS, PLAY_RECT, NPCS, COIN_RADIUS, COIN_MAGNET, OBSTACLES
 
 
 # --- Helpers ---
@@ -381,6 +381,109 @@ class Coin:
             self.y += dy / d * pull
         if d < player.radius + self.radius:
             self.dead = True
+
+
+# ============================================================================
+# Obstacle: caja, carton o basurero destructible.
+#   Tiene colision (los cuerpos no lo atraviesan), recibe dano melee o de
+#   proyectiles y al destruirse suelta monedas aleatorias (en game.py).
+# ============================================================================
+class Obstacle:
+    def __init__(self, kind, x, y):
+        s = OBSTACLES[kind]
+        self.kind = kind
+        self.nombre = s["nombre"]
+        self.body = s["body"]
+        self.accent = s["accent"]
+        self.max_hp = float(s["hp"])
+        self.hp = self.max_hp
+        self.radius = s["radius"]
+        self.w = s["w"]
+        self.h = s["h"]
+        self.coin_min = s["coin_min"]
+        self.coin_max = s["coin_max"]
+        self.x = float(x)
+        self.y = float(y)
+        self.hurt = 0.0
+        self.flash = 0.0
+        self.wob = random.uniform(0, math.tau)   # fase de temblor al recibir dano
+        self.dead = False
+        self.death_ticks = None
+        self.coin_dropped = False
+        # Compatibilidad con melee_hit (no se mueve con knockback)
+        self.knock_x = 0.0
+        self.knock_y = 0.0
+
+    @property
+    def alive(self):
+        return not self.dead and self.hp > 0
+
+    def take_damage(self, amount):
+        if self.dead:
+            return
+        self.hp -= amount
+        self.hurt = 1.0
+        self.flash = 1.0
+        if self.hp <= 0:
+            self.hp = 0
+            self.dead = True
+            self.death_ticks = pygame.time.get_ticks()
+
+    def tick_timers(self, dt):
+        if self.hurt > 0:
+            self.hurt = max(0.0, self.hurt - dt * 3.0)
+        if self.flash > 0:
+            self.flash = max(0.0, self.flash - dt * 6.0)
+
+    def draw(self, s):
+        x, y = int(self.x), int(self.y)
+        # Sombra
+        shadow = pygame.Surface((self.radius * 2 + 8, self.radius + 6), pygame.SRCALPHA)
+        pygame.draw.ellipse(shadow, (0, 0, 0, 80), shadow.get_rect())
+        s.blit(shadow, shadow.get_rect(center=(x, y + self.h // 2 - 2)))
+        # Al morir se dibuja hecho astillas (se achica y oscurece)
+        if self.dead:
+            t = 1.0
+            if self.death_ticks is not None:
+                t = max(0.0, 1.0 - (pygame.time.get_ticks() - self.death_ticks) / 500.0)
+            if t <= 0:
+                return
+            w = max(4, int(self.w * t))
+            h = max(3, int(self.h * 0.3 * t))
+            col = tuple(int(c * 0.6) for c in self.body)
+            pygame.draw.rect(s, col, (x - w // 2, y + self.h // 2 - h, w, h), border_radius=3)
+            return
+        # Temblor leve al recibir dano
+        dx = int(math.sin(pygame.time.get_ticks() * 0.05 + self.wob) * self.hurt * 2)
+        x += dx
+        w, h = self.w, self.h
+        body, accent = self.body, self.accent
+        if self.kind == "caja":
+            rect = pygame.Rect(x - w // 2, y - h // 2, w, h)
+            pygame.draw.rect(s, body, rect, border_radius=3)
+            pygame.draw.rect(s, accent, rect, width=3, border_radius=3)
+            pygame.draw.line(s, accent, rect.topleft, rect.bottomright, 2)
+            pygame.draw.line(s, accent, rect.topright, rect.bottomleft, 2)
+        elif self.kind == "carton":
+            rect = pygame.Rect(x - w // 2, y - h // 2, w, h)
+            pygame.draw.rect(s, body, rect, border_radius=2)
+            pygame.draw.rect(s, accent, rect, width=2, border_radius=2)
+            pygame.draw.line(s, accent, (x, rect.top), (x, rect.top + h // 3), 2)
+        else:  # basurero
+            rect = pygame.Rect(x - w // 2, y - h // 2, w, h)
+            pygame.draw.rect(s, body, rect, border_radius=6)
+            pygame.draw.rect(s, accent, rect, width=3, border_radius=6)
+            for i in range(1, 3):
+                lx = x - w // 2 + i * w // 3
+                pygame.draw.line(s, accent, (lx, rect.top + 6), (lx, rect.bottom - 4), 1)
+            lid = pygame.Rect(x - w // 2 - 3, rect.top - 6, w + 6, 8)
+            pygame.draw.rect(s, accent, lid, border_radius=4)
+            pygame.draw.rect(s, body, lid.inflate(-6, -3), border_radius=3)
+        # Destello blanco al recibir dano
+        if self.flash > 0.02:
+            overlay = pygame.Surface((w, h), pygame.SRCALPHA)
+            overlay.fill((255, 255, 255, int(150 * self.flash)))
+            s.blit(overlay, (x - w // 2, y - h // 2))
 
 
 # ============================================================================

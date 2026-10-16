@@ -22,7 +22,7 @@ import world as worldmod
 import ui
 import sprites
 import tiles
-from entities import Player, Enemy, Ally, Projectile, Coin, clamp
+from entities import Player, Enemy, Ally, Projectile, Coin, Obstacle, clamp
 
 # --- Estados posibles del juego ---
 MENU, CHOOSE, PLAY, WIN, LOSE, PAUSE, SHOP = "menu", "choose", "play", "win", "lose", "pause", "shop"
@@ -329,6 +329,10 @@ class Game:
         for n in self.cur.npcs:
             n.update(dt)
 
+        # Obstaculos (parpadeo/temblor al recibir dano)
+        for o in self.cur.obstacles:
+            o.tick_timers(dt)
+
         # Monedas (recogida y movimiento con iman)
         for c in self.cur.coins:
             c.update(dt, p)
@@ -353,17 +357,27 @@ class Game:
         # Al morir, los enemigos sueltan monedas (una sola vez)
         for e in list(self.cur.enemies):
             if e.dead and not getattr(e, "coin_dropped", False):
-                from settings import COIN_MIN, COIN_MAX, BOSS_COINS
-                import random
                 e.coin_dropped = True
                 count = BOSS_COINS if getattr(e, "boss", False) else random.randint(COIN_MIN, COIN_MAX)
                 for _ in range(count):
                     cx = e.x + random.uniform(-10, 10)
                     cy = e.y + random.uniform(-10, 10)
-                    from entities import Coin
                     self.cur.coins.append(Coin(cx, cy, 1))
         self.cur.enemies = [e for e in self.cur.enemies
                             if e.alive or (e.death_ticks and now - e.death_ticks < 900)]
+        # Al destruirse, los obstaculos sueltan monedas (una sola vez)
+        for o in list(self.cur.obstacles):
+            if o.dead and not o.coin_dropped:
+                o.coin_dropped = True
+                count = random.randint(o.coin_min, o.coin_max)
+                for _ in range(count):
+                    cx = o.x + random.uniform(-12, 12)
+                    cy = o.y + random.uniform(-12, 12)
+                    self.cur.coins.append(Coin(cx, cy, 1))
+                self.flash_msg(f"¡{o.nombre} rota! +{count} oro")
+        # Se queda un momento hecho astillas y luego desaparece
+        self.cur.obstacles = [o for o in self.cur.obstacles
+                              if o.alive or (o.death_ticks and now - o.death_ticks < 500)]
         self.allies = [a for a in self.allies
                        if a.alive or (a.death_ticks and now - a.death_ticks < 900)]
 
@@ -380,6 +394,7 @@ class Game:
     # --- Evita que los cuerpos se superpongan (empuje mutuo) ---
     def separate_all(self):
         p = self.player
+        obs = [o for o in self.cur.obstacles if o.alive]
         bodies = [p] + [a for a in self.allies if a.alive] + self.cur.living()
         for i in range(len(bodies)):
             for j in range(i + 1, len(bodies)):
@@ -413,6 +428,21 @@ class Game:
                         b.y += dy * push
                         a.clamp_room()
                         b.clamp_room()
+        # Obstaculos: son estaticos, empujan a todos menos a si mismos.
+        # Con el jugador tambien colisiona (es una pared; no se lo prioriza).
+        for o in obs:
+            for b in bodies:
+                dx = b.x - o.x
+                dy = b.y - o.y
+                d = math.hypot(dx, dy)
+                md = o.radius + b.radius
+                if d == 0:
+                    dx, dy, d = 1.0, 0.0, 1.0
+                if d < md:
+                    push = md - d
+                    b.x += dx / d * push
+                    b.y += dy / d * push
+                    b.clamp_room()
 
     # --- Ataque del jugador: proyectil si es "ranged", si no golpe melee ---
     def player_attack(self):
@@ -422,7 +452,8 @@ class Game:
             ang = p.facing + random.uniform(-0.04, 0.04)
             self.projectiles.append(Projectile(p.x, p.y, ang, p.proj_speed, p.damage, "player", p.accent))
         else:
-            self.melee_hit(p, self.cur.living(), p.damage, 1.05)
+            targets = self.cur.living() + [o for o in self.cur.obstacles if o.alive]
+            self.melee_hit(p, targets, p.damage, 1.05)
 
     # --- Golpe cuerpo a cuerpo: golpea a los objetivos dentro del alcance
     #     y dentro de un arco de ataque alrededor de "facing" ---
@@ -451,9 +482,10 @@ class Game:
             if pr.dead:
                 continue
             if pr.team in ("player", "ally"):
-                targets = self.cur.living()
+                targets = self.cur.living() + [o for o in self.cur.obstacles if o.alive]
             else:
-                targets = [self.player] + [a for a in self.allies if a.alive]
+                targets = [self.player] + [a for a in self.allies if a.alive] \
+                          + [o for o in self.cur.obstacles if o.alive]
             for t in targets:
                 if not t.alive:
                     continue
@@ -616,6 +648,12 @@ class Game:
             if not opened:
                 for i in range(0, dr.width, 12):
                     pygame.draw.line(s, (90, 70, 40), (dr.left + i, dr.top), (dr.left + i, dr.bottom), 3)
+
+        # Obstaculos destructibles (cajas, cartones, basureros)
+        for o in self.cur.obstacles:
+            o.draw(s)
+            if o.alive and o.hp < o.max_hp:
+                art.draw_hp_bar(s, o.x, o.y + o.h // 2 + 8, o.w, 4, o.hp / o.max_hp, GOLD)
 
         # NPCs
         for n in self.cur.npcs:

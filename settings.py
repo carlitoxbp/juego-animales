@@ -151,6 +151,36 @@ COIN_MIN = 1                # monedas minimas por enemigo comun
 COIN_MAX = 3                # monedas maximas por enemigo comun
 BOSS_COINS = 25             # monedas que suelta el jefe
 
+# ============================================================================
+# OBSTACULOS: cajas, cartones y basureros destructibles.
+#   Tienen colision (no se pueden atravesar), se destruyen con golpes o
+#   proyectiles y sueltan monedas aleatorias al romperse.
+#   radius     -> radio de colision (circulo)
+#   hp         -> vida necesaria para destruirlos
+#   w, h       -> tamano aproximado para el dibujo
+#   body/accent-> colores
+#   coin_min/max -> monedas que sueltan al romperse
+# ============================================================================
+OBSTACLES = {
+    "caja": dict(
+        nombre="Caja", radius=20, hp=30, w=40, h=36,
+        body=(168, 118, 62), accent=(110, 74, 38),
+        coin_min=1, coin_max=3,
+    ),
+    "carton": dict(
+        nombre="Carton", radius=17, hp=18, w=34, h=28,
+        body=(198, 168, 122), accent=(148, 120, 78),
+        coin_min=1, coin_max=2,
+    ),
+    "basurero": dict(
+        nombre="Basurero", radius=19, hp=45, w=36, h=40,
+        body=(128, 134, 142), accent=(82, 88, 96),
+        coin_min=2, coin_max=4,
+    ),
+}
+OBSTACLE_COUNT_MIN = 2      # obstaculos minimos por sala
+OBSTACLE_COUNT_MAX = 5      # obstaculos maximos por sala
+
 # --- Distancia maxima para abrir una tienda haciendo clic en el NPC ---
 SHOP_RANGE = 170
 
