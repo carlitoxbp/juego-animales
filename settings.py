@@ -159,6 +159,13 @@ DASH_REACH = 16         # px extra de radio para impactar
 DASH_INVULN = 0.06      # invulnerabilidad extra tras el dash (s)
 
 # ============================================================================
+# PAUSA DE REACCION - al entrar a una sala los enemigos se quedan quietos
+#   unos instantes para que el jugador tenga tiempo de reaccionar.
+#   Aplica a todos los enemigos de la sala, incluido el jefe.
+# ============================================================================
+ENEMY_REACT_TIME = 0.8  # segundos que los enemigos esperan al entrar a una sala
+
+# ============================================================================
 # HABILIDAD DEL JEFE - se detiene a cargar y lanza un proyectil al jugador
 # ============================================================================
 BOSS_CHARGE_MIN = 0.5   # tiempo minimo de carga (s)

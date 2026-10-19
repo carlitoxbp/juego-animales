@@ -267,6 +267,7 @@ class Enemy(Fighter):
         self.wander_t = random.uniform(0.4, 1.4)     # tiempo hasta cambiar de rumbo
         self.knock_x = 0.0                            # empuje recibido
         self.knock_y = 0.0
+        self.grace = 0.0                              # pausa de reaccion al entrar a la sala
         # --- Habilidad especial (solo el jefe) ---
         self.charge_t = 0.0        # tiempo de carga restante (0 = no esta cargando)
         self.charge_total = 0.0    # duracion total de la carga actual
@@ -287,6 +288,12 @@ class Enemy(Fighter):
         if self.jump_impact > 0:
             self.jump_impact = max(0.0, self.jump_impact - dt)
         self.moving = False
+        # --- Pausa de reaccion: al entrar a la sala el enemigo se queda quieto
+        #     (sin perseguir ni atacar) para darle tiempo al jugador ---
+        if self.grace > 0.0:
+            self.grace = max(0.0, self.grace - dt)
+            self.clamp_room()
+            return
         # Si no esta atacando ni siendo empujado, mira hacia "adelante"
         if self.anim <= 0 and self.knock_x == 0 and self.knock_y == 0:
             self.facing = 0

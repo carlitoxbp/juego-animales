@@ -21,6 +21,7 @@ from settings import (
     HERRERO_ITEMS, BREED_COST_BASE, BREED_COST_STEP,
     TRAP_RADIUS, TRAP_DAMAGE, POISON_TIME, POISON_TICK, POISON_DAMAGE,
     BOSS_DR_PER_ALLY, BOSS_DR_MAX,
+    ENEMY_REACT_TIME,
 )
 import art
 import world as worldmod
@@ -105,6 +106,13 @@ class Game:
             a.y = p.y + math.sin(ang) * (a.radius + p.radius + 22)
             a.clamp_room()
 
+    # --- Pausa de reaccion: al entrar a una sala los enemigos (jefe incluido)
+    #     se quedan quietos unos instantes para que el jugador pueda reaccionar.
+    def grace_enemies(self):
+        for e in self.cur.enemies:
+            if e.alive:
+                e.grace = ENEMY_REACT_TIME
+
     # --- Entra al LOBBY (hub): el jugador se cura y los aliados lo siguen ---
     def enter_lobby(self):
         self.lobby = worldmod.make_lobby()
@@ -130,6 +138,7 @@ class Game:
         self.rooms, self.start = worldmod.generate(num_rooms=7, seed=seed)
         self.cur = self.rooms[self.start]
         self.cur.spawn()
+        self.grace_enemies()
         p = self.player
         p.x, p.y = WIDTH / 2, HEIGHT / 2 - 60
         p.full_heal()
@@ -851,6 +860,7 @@ class Game:
             if rect.collidepoint(p.x, p.y):
                 self.cur = self.rooms[nb]
                 self.cur.spawn()
+                self.grace_enemies()
                 ex, ey = worldmod.spawn_pos_for_entry(worldmod.OPP[side])
                 p.x, p.y = ex, ey
                 self.projectiles = []
@@ -1201,6 +1211,12 @@ class Game:
                 pygame.draw.circle(ring, (255, 210, 150, int(120 * prog)),
                                    (outer, outer), int(f.radius * 3.4 * prog))
                 s.blit(ring, ring.get_rect(center=(cx, cy)))
+        # --- Aviso de la pausa de reaccion al entrar a la sala (enemigos quietos) ---
+        if getattr(f, "grace", 0.0) > 0 and not f.dead:
+            blink = int(pygame.time.get_ticks() / 140) % 2
+            col = (255, 235, 130) if blink else (255, 175, 60)
+            ui.text(s, self.fonts, "!", "small",
+                    int(f.x), int(feet_y - f.radius * 3.0), col, center=True)
         show_bar = (not is_player) and (not f.dead) and f.hp < f.max_hp
         if show_bar:
             color = HP_ALLY if f.team == "ally" else HP_RED
