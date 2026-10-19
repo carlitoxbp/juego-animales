@@ -210,6 +210,25 @@ OBSTACLES = {
 OBSTACLE_COUNT_MIN = 2      # obstaculos minimos por sala
 OBSTACLE_COUNT_MAX = 5      # obstaculos maximos por sala
 
+# ============================================================================
+# TRAMPAS en los basureros: algunos estan "trampeados" con gas toxico.
+#   Al destruirlos sueltan un golpe pequeño a quien este cerca y, si el
+#   jugador esta dentro del radio, queda ENVENENADO (pierde vida poco a poco).
+# ============================================================================
+TRAP_CHANCE = 0.5       # probabilidad de que un basurero este trampeado
+TRAP_RADIUS = 95        # radio del gas toxico al romperse (px)
+TRAP_DAMAGE = 7         # golpe pequeño al romperse (a los cuerpos cercanos)
+POISON_TIME = 3.0       # duracion del veneno (s)
+POISON_TICK = 0.5       # cada cuanto hace dano el veneno (s)
+POISON_DAMAGE = 3       # vida que quita cada tick de veneno
+
+# ============================================================================
+# REDUCCION DE DANO DEL JEFE segun los aliados del jugador.
+#   Cuantos mas aliados vivos tengas, mas aguanta el jefe (hasta un tope).
+# ============================================================================
+BOSS_DR_PER_ALLY = 0.05   # +5% de reduccion por cada aliado vivo
+BOSS_DR_MAX = 0.40        # tope maximo de reduccion (40%)
+
 # --- Distancia maxima para abrir una tienda haciendo clic en el NPC ---
 SHOP_RANGE = 170
 

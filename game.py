@@ -19,6 +19,8 @@ from settings import (
     DASH_COOLDOWN, DASH_DAMAGE, DASH_KNOCK, DASH_REACH,
     BOSS_SHOT_COLOR,
     HERRERO_ITEMS, BREED_COST_BASE, BREED_COST_STEP,
+    TRAP_RADIUS, TRAP_DAMAGE, POISON_TIME, POISON_TICK, POISON_DAMAGE,
+    BOSS_DR_PER_ALLY, BOSS_DR_MAX,
 )
 import art
 import world as worldmod
@@ -577,6 +579,21 @@ class Game:
         p.handle_input(dt, dx, dy, self.aim_pos())
         p.tick_timers(dt)
 
+        # --- Veneno: quita vida poco a poco durante POISON_TIME ---
+        if p.poison_t > 0:
+            p.poison_t = max(0.0, p.poison_t - dt)
+            p.poison_acc += dt
+            while p.poison_acc >= POISON_TICK:
+                p.poison_acc -= POISON_TICK
+                p.take_damage(POISON_DAMAGE, ignore_invuln=True)
+
+        # --- Reduccion de dano del jefe: sube con tus aliados vivos (max 40%) ---
+        n_allies = sum(1 for a in self.allies if a.alive)
+        boss_dr = min(BOSS_DR_MAX, BOSS_DR_PER_ALLY * n_allies)
+        for e in self.cur.enemies:
+            if e.boss:
+                e.damage_reduction = boss_dr
+
         if self.headless and p.can_dash() and random.random() < 0.01:
             self.try_dash()
         if p.dash_t > 0:
@@ -643,6 +660,8 @@ class Game:
                     cy = o.y + random.uniform(-12, 12)
                     self.cur.coins.append(Coin(cx, cy, 1))
                 self.flash_msg(f"¡{o.nombre} rota! +{count} oro")
+                if getattr(o, "trapped", False):
+                    self.trigger_trap(o)
         # Se queda un momento hecho astillas y luego desaparece
         self.cur.obstacles = [o for o in self.cur.obstacles
                               if o.alive or (o.death_ticks and now - o.death_ticks < 500)]
@@ -793,6 +812,25 @@ class Game:
                     if pr.team == "enemy":
                         self.shake = min(0.5, self.shake + 0.2)
                     break
+
+    # --- Trampa del basurero: gas toxico que daña y envenena a quien este cerca ---
+    def trigger_trap(self, o):
+        p = self.player
+        # Golpe pequeño a los cuerpos cercanos (jugador, aliados y enemigos)
+        bodies = [p] + [a for a in self.allies if a.alive] + self.cur.living()
+        for b in bodies:
+            reach = TRAP_RADIUS + b.radius
+            if (b.x - o.x) ** 2 + (b.y - o.y) ** 2 <= reach * reach:
+                b.take_damage(TRAP_DAMAGE, ignore_invuln=True)
+        # El jugador, si esta dentro, ademas queda envenenado unos segundos
+        reach = TRAP_RADIUS + p.radius
+        if (p.x - o.x) ** 2 + (p.y - o.y) ** 2 <= reach * reach:
+            p.poison_t = POISON_TIME
+            p.poison_acc = 0.0
+            self.set_center("¡Trampa! Gas toxico: estas envenenado", 1.6)
+        else:
+            self.set_center("¡Trampa! Gas toxico", 1.2)
+        self.shake = min(0.5, self.shake + 0.2)
 
     # --- Cambio de sala al pisar una puerta (solo si la sala esta limpia) ---
     def check_transition(self):
@@ -1098,8 +1136,23 @@ class Game:
         pygame.draw.ellipse(shadow, (0, 0, 0, 90), shadow.get_rect())
         s.blit(shadow, shadow.get_rect(center=(int(f.x), int(feet_y - 2))))
         s.blit(img, rect)
+        if is_player and getattr(f, "poison_t", 0.0) > 0:
+            # Tinte verde del veneno (respeta la silueta del sprite)
+            tint = img.copy()
+            tint.fill((140, 255, 140, 255), special_flags=pygame.BLEND_RGBA_MULT)
+            tint.set_alpha(150)
+            s.blit(tint, rect)
+            now = pygame.time.get_ticks() / 400.0
+            for i in range(3):
+                bt = (now + i * 0.33) % 1.0
+                bx = int(f.x - 9 + i * 9)
+                by = int(feet_y - 6 - bt * 34)
+                pygame.draw.circle(s, (150, 235, 150), (bx, by), max(1, int(3 * (1 - bt))))
         if f.boss:
             pygame.draw.circle(s, GOLD, (int(f.x), int(feet_y - f.radius * 1.4)), int(f.radius * 1.6), 3)
+            if getattr(f, "damage_reduction", 0.0) > 0:
+                ui.text(s, self.fonts, f"BLINDAJE -{int(f.damage_reduction * 100)}% daño", "tiny",
+                        int(f.x), int(feet_y - f.radius * 3.4), (150, 210, 255), center=True)
             # Telegraph de la habilidad: el jefe se detiene y carga (anillo que
             # se cierra + brillo creciente) antes de lanzar el proyectil.
             if getattr(f, "charge_t", 0.0) > 0:
@@ -1158,6 +1211,11 @@ class Game:
             label = "DASH [SHIFT]" if ready else f"DASH {f.dash_cd:.1f}s"
             ui.text(s, self.fonts, label, "tiny", dbar.centerx, dbar.centery,
                     WHITE, center=True)
+
+        # Indicador de veneno (trampas de basurero)
+        if getattr(f, "poison_t", 0.0) > 0:
+            ui.text(s, self.fonts, f"ENVENENADO  {f.poison_t:.1f}s", "small",
+                    WIDTH // 2, 30, (150, 235, 150), center=True)
 
         if self.state != LOBBY and self.rooms:
             ui.draw_minimap(s, self.fonts, self.rooms, (self.cur.gx, self.cur.gy))

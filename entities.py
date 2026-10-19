@@ -13,7 +13,7 @@ import math
 import random
 import pygame
 from settings import (
-    ANIMALS, PLAY_RECT, NPCS, COIN_RADIUS, COIN_MAGNET, OBSTACLES,
+    ANIMALS, PLAY_RECT, NPCS, COIN_RADIUS, COIN_MAGNET, OBSTACLES, TRAP_CHANCE,
     DASH_COOLDOWN, DASH_TIME, DASH_SPEED, DASH_INVULN, DASH_DAMAGE,
     BOSS_CHARGE_MIN, BOSS_CHARGE_MAX, BOSS_ABILITY_CD, BOSS_ABILITY_RANGE,
     BOSS_ABILITY_MIN, BOSS_SHOT_DAMAGE, BOSS_SHOT_SPEED, BOSS_SHOT_SIZE,
@@ -82,6 +82,7 @@ class Fighter:
         self.team = team             # "player" / "enemy" / "ally"
         self.dead = False
         self.boss = False
+        self.damage_reduction = 0.0  # fraccion de dano que ignora (0..1; lo usa el jefe)
         self.moving = False          # se esta moviendo este cuadro?
         self.anim_phase = 0.0        # acumulador para el frame de animacion
         self.death_ticks = None      # ms en que murio (para la animacion de muerte)
@@ -98,12 +99,16 @@ class Fighter:
             return 0
         return (pygame.time.get_ticks() - self.death_ticks) // 120
 
-    def take_damage(self, amount):
-        # Recibe dano; si llega a 0, muere. Invulnerable (dash) no recibe dano.
+    def take_damage(self, amount, ignore_invuln=False):
+        # Recibe dano; si llega a 0, muere. Invulnerable (dash) no recibe dano,
+        # salvo que ignore_invuln=True (lo usa el veneno de las trampas).
         if self.dead:
             return
-        if getattr(self, "invuln", 0.0) > 0:
+        if not ignore_invuln and getattr(self, "invuln", 0.0) > 0:
             return
+        dr = getattr(self, "damage_reduction", 0.0)
+        if dr > 0:
+            amount *= (1.0 - dr)      # el jefe reduce el dano segun tus aliados
         self.hp -= amount
         self.hurt = 1.0
         self.flash = 1.0
@@ -170,6 +175,8 @@ class Player(Fighter):
         self.dash_dir = (1.0, 0.0)  # direccion de la embestida
         self.dash_seq = 0           # numero de dash (para no repetir golpes)
         self.dash_damage = DASH_DAMAGE   # dano del dash (el Herrero lo mejora)
+        self.poison_t = 0.0          # tiempo de veneno restante (s)
+        self.poison_acc = 0.0        # acumulador hasta el proximo tick de veneno
 
     def can_dash(self):
         return self.dash_enabled and not self.dead \
@@ -555,6 +562,8 @@ class Obstacle:
         self.dead = False
         self.death_ticks = None
         self.coin_dropped = False
+        # Los basureros pueden estar trampeados: sueltan gas toxico al romperse
+        self.trapped = kind == "basurero" and random.random() < TRAP_CHANCE
         # Compatibilidad con melee_hit (no se mueve con knockback)
         self.knock_x = 0.0
         self.knock_y = 0.0
