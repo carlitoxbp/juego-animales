@@ -114,7 +114,7 @@ class Game:
         self.shop_npc = None
         p = self.player
         p.x, p.y = WIDTH / 2, HEIGHT / 2
-        p.hp = p.max_hp            # en el lobby se descansa y se cura
+        p.full_heal()              # en el lobby se descansa y se cura (y revive)
         p.vx = p.vy = 0.0
         self._place_allies()
         self.transition_lock = 0.3
@@ -132,7 +132,7 @@ class Game:
         self.cur.spawn()
         p = self.player
         p.x, p.y = WIDTH / 2, HEIGHT / 2 - 60
-        p.hp = p.max_hp
+        p.full_heal()
         self.projectiles = []
         self.shop_npc = None
         self._place_allies()
@@ -207,6 +207,8 @@ class Game:
             elif self.state == LOBBY:
                 if e.key == pygame.K_ESCAPE:
                     self.reset()
+                elif e.key in (pygame.K_LSHIFT, pygame.K_RSHIFT, pygame.K_q):
+                    self.try_dash()
             elif self.state == CRIADERO:
                 if e.key == pygame.K_ESCAPE:
                     self.state = LOBBY
@@ -586,6 +588,8 @@ class Game:
             while p.poison_acc >= POISON_TICK:
                 p.poison_acc -= POISON_TICK
                 p.take_damage(POISON_DAMAGE, ignore_invuln=True)
+            if p.poison_t <= 0.0:
+                p.poison_acc = 0.0      # limpia el resto para el proximo veneno
 
         # --- Reduccion de dano del jefe: sube con tus aliados vivos (max 40%) ---
         n_allies = sum(1 for a in self.allies if a.alive)
@@ -734,7 +738,8 @@ class Game:
     # --- Habilidad de dash: embestida con dano e invulnerabilidad breve ---
     def try_dash(self):
         p = self.player
-        if self.state != PLAY or p is None or not p.can_dash():
+        # Se puede dashear en la aventura y tambien en el lobby (hub)
+        if self.state not in (PLAY, LOBBY) or p is None or not p.can_dash():
             return
         dx, dy = self.movement()
         p.start_dash(dx, dy)

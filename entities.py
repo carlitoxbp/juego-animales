@@ -207,6 +207,21 @@ class Player(Fighter):
         if self.dash_t > 0:
             self.dash_t = max(0.0, self.dash_t - dt)
 
+    def full_heal(self):
+        # Cura y REVIVE al jugador (al entrar al lobby o empezar una incursion).
+        # Tambien limpia el veneno; sin esto el jugador quedaba "dead" tras morir
+        # y no podia dashear ni recibir dano de veneno.
+        self.hp = self.max_hp
+        self.dead = False
+        self.death_ticks = None
+        self.invuln = 0.0
+        self.hurt = 0.0
+        self.flash = 0.0
+        self.dash_t = 0.0
+        self.dash_cd = 0.0
+        self.poison_t = 0.0
+        self.poison_acc = 0.0
+
     def handle_input(self, dt, dx, dy, aim_pos):
         # dx,dy = direccion de las teclas; aim_pos = posicion del mouse
         if self.dash_t > 0:
