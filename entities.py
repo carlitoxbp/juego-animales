@@ -14,10 +14,12 @@ import random
 import pygame
 from settings import (
     ANIMALS, PLAY_RECT, NPCS, COIN_RADIUS, COIN_MAGNET, OBSTACLES,
-    DASH_COOLDOWN, DASH_TIME, DASH_SPEED, DASH_INVULN,
+    DASH_COOLDOWN, DASH_TIME, DASH_SPEED, DASH_INVULN, DASH_DAMAGE,
     BOSS_CHARGE_MIN, BOSS_CHARGE_MAX, BOSS_ABILITY_CD, BOSS_ABILITY_RANGE,
     BOSS_ABILITY_MIN, BOSS_SHOT_DAMAGE, BOSS_SHOT_SPEED, BOSS_SHOT_SIZE,
     BOSS_SHOT_COLOR,
+    BREED_HP_GAIN, BREED_DMG_GAIN, BREED_SPD_GAIN, BREED_VAR,
+    BREED_MUTATION_CHANCE, BREED_MUTATION_MULT,
 )
 
 
@@ -167,6 +169,7 @@ class Player(Fighter):
         self.invuln = 0.0           # invulnerabilidad restante
         self.dash_dir = (1.0, 0.0)  # direccion de la embestida
         self.dash_seq = 0           # numero de dash (para no repetir golpes)
+        self.dash_damage = DASH_DAMAGE   # dano del dash (el Herrero lo mejora)
 
     def can_dash(self):
         return self.dash_enabled and not self.dead \
@@ -346,10 +349,11 @@ class Enemy(Fighter):
 # Ally: animal capturado que pelea de tu lado, controlado por IA.
 # ============================================================================
 class Ally(Fighter):
-    def __init__(self, kind, x, y):
+    def __init__(self, kind, x, y, gen=1):
         super().__init__(kind, x, y, team="ally")
         self.retarget = 0.0    # tiempo hasta buscar otro objetivo
         self.target = None     # enemigo actual
+        self.gen = gen         # generacion (1 = salvaje, sube al criar)
 
     def update(self, dt, player, enemies, projectiles):
         self.tick_timers(dt)
@@ -411,6 +415,65 @@ class Ally(Fighter):
                 best_d = d
                 best = e
         return best
+
+
+# ============================================================================
+# CRIANZA: combina dos aliados ("padres") y devuelve una cria mejorada.
+#   - Hereda la ESPECIE (kind) del padre mas fuerte.
+#   - Cada estadistica parte del mejor valor de los dos padres y sube un %
+#     con algo de azar; hay una probabilidad de mutacion (mejora extra).
+#   - La generacion de la cria es la mayor de los padres + 1.
+#   Los padres NO se consumen (los conserva el jugador).
+# ============================================================================
+def _parent_strength(a):
+    return a.max_hp + a.damage * 8 + a.speed * 0.6
+
+
+def breed_kind(a, b):
+    # Especie de la cria: la del padre con mayor "fuerza" total
+    return a.kind if _parent_strength(a) >= _parent_strength(b) else b.kind
+
+
+def breed_stats(a, b):
+    # Valores base (sin azar) que hereda la cria de los padres
+    return (
+        max(a.max_hp, b.max_hp) * BREED_HP_GAIN,
+        max(a.damage, b.damage) * BREED_DMG_GAIN,
+        max(a.speed, b.speed) * BREED_SPD_GAIN,
+    )
+
+
+def breed_preview(a, b):
+    # Estimacion determinista de la cria (para la interfaz del Criadero)
+    hp, dmg, spd = breed_stats(a, b)
+    return dict(kind=breed_kind(a, b), hp=hp, damage=dmg, speed=spd,
+                gen=max(getattr(a, "gen", 1), getattr(b, "gen", 1)) + 1)
+
+
+def breed_allies(a, b):
+    # Cria real: aplica azar y posible mutacion sobre la herencia de los padres
+    kind = breed_kind(a, b)
+    hp, dmg, spd = breed_stats(a, b)
+
+    def roll():
+        return 1.0 + random.uniform(-BREED_VAR, BREED_VAR)
+
+    child = Ally(kind, (a.x + b.x) * 0.5, (a.y + b.y) * 0.5)
+    child.gen = max(getattr(a, "gen", 1), getattr(b, "gen", 1)) + 1
+    child.max_hp = hp * roll()
+    child.hp = child.max_hp
+    child.damage = dmg * roll()
+    child.speed = spd * roll()
+    # Mutacion: una estadistica al azar recibe un empujon extra
+    if random.random() < BREED_MUTATION_CHANCE:
+        stat = random.choice(("max_hp", "damage", "speed"))
+        setattr(child, stat, getattr(child, stat) * BREED_MUTATION_MULT)
+        if stat == "max_hp":
+            child.hp = child.max_hp
+        child.mutated = True
+    else:
+        child.mutated = False
+    return child
 
 
 # ============================================================================
@@ -583,6 +646,21 @@ class NPC:
     @property
     def tienda(self):
         return self.data.get("tienda", False)
+
+    @property
+    def criador(self):
+        # True si este NPC abre el Criadero (crianza de animales)
+        return self.data.get("criador", False)
+
+    @property
+    def herrero(self):
+        # True si este NPC abre la Herreria (mejoras permanentes)
+        return self.data.get("herrero", False)
+
+    @property
+    def portero(self):
+        # True si este NPC te manda al modo aventura (dungeon)
+        return self.data.get("portero", False)
 
     @property
     def nombre(self):

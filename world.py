@@ -7,7 +7,8 @@
 # ============================================================================
 
 import random
-from settings import WIDTH, HEIGHT, WALL_T, STREET_POOL, NPCS, OBSTACLES, OBSTACLE_COUNT_MIN, OBSTACLE_COUNT_MAX
+from settings import (WIDTH, HEIGHT, WALL_T, STREET_POOL, NPCS, DUNGEON_NPCS,
+                      OBSTACLES, OBSTACLE_COUNT_MIN, OBSTACLE_COUNT_MAX)
 
 # --- Direcciones cardinales en la grilla (dx, dy) ---
 DIRS = {
@@ -101,7 +102,7 @@ class Room:
         if self.start:
             npc_types = ["mercader"]
         elif random.random() < 0.55:
-            npc_types = [random.choice(list(NPCS.keys()))]
+            npc_types = [random.choice(DUNGEON_NPCS)]
         else:
             npc_types = []
         for tipo in npc_types:
@@ -201,3 +202,26 @@ def spawn_pos_for_entry(side):
     if side == "oeste":
         return (WALL_T + ENTRY_GAP, HEIGHT // 2)
     return (WIDTH - WALL_T - ENTRY_GAP, HEIGHT // 2)
+
+
+# ============================================================================
+# LOBBY: sala-hub fija (sin enemigos ni puertas) con los NPCs de servicios.
+#   El jugador aparece en el centro (lo coloca game.enter_lobby) y los NPCs
+#   quedan alrededor, fuera del alcance de interaccion para tener que caminar.
+# ============================================================================
+def make_lobby():
+    room = Room(0, 0)
+    room.start = True
+    room.spawned = True     # ya "generada": spawn() no hace nada
+    room.cleared = True
+    room.depth = 0
+    from entities import NPC
+    layout = [
+        ("criador",  WIDTH * 0.28, HEIGHT * 0.34),
+        ("herrero",  WIDTH * 0.72, HEIGHT * 0.34),
+        ("mercader", WIDTH * 0.28, HEIGHT * 0.66),
+        ("portero",  WIDTH * 0.72, HEIGHT * 0.66),
+    ]
+    for tipo, x, y in layout:
+        room.npcs.append(NPC(tipo, x, y))
+    return room

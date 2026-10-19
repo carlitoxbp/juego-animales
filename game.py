@@ -18,16 +18,20 @@ from settings import (
     SHOP_ITEMS, SHOP_RANGE, COIN_MIN, COIN_MAX, BOSS_COINS,
     DASH_COOLDOWN, DASH_DAMAGE, DASH_KNOCK, DASH_REACH,
     BOSS_SHOT_COLOR,
+    HERRERO_ITEMS, BREED_COST_BASE, BREED_COST_STEP,
 )
 import art
 import world as worldmod
 import ui
 import sprites
 import tiles
-from entities import Player, Enemy, Ally, Projectile, Coin, Obstacle, clamp
+from entities import (Player, Enemy, Ally, Projectile, Coin, Obstacle, clamp,
+                      breed_allies, breed_preview)
 
 # --- Estados posibles del juego ---
 MENU, CHOOSE, PLAY, WIN, LOSE, PAUSE, SHOP = "menu", "choose", "play", "win", "lose", "pause", "shop"
+# --- Estados del HUB (lobby) y sus pantallas de servicio ---
+LOBBY, CRIADERO, HERRERIA = "lobby", "criadero", "herreria"
 
 
 # ============================================================================
@@ -62,6 +66,11 @@ class Game:
         self.projectiles = []
         self.choose_index = 1
         self.captured = 0
+        # --- HUB / lobby ---
+        self.lobby = None
+        self.breed_sel = []        # aliados elegidos como padres en el Criadero
+        self.herrero_levels = {}   # nivel de cada mejora comprada al Herrero
+        self.shop_from = None      # estado al que volver al cerrar la tienda
         self.center_msg = ""
         self.center_msg_t = 0.0
         self.shake = 0.0
@@ -70,34 +79,73 @@ class Game:
         self.msg = ""
         self.msg_t = 0.0
 
-    # --- Arranca una partida nueva con el animal elegido ("kind") ---
-    #     Como Minecraft: cada mundo nuevo usa una semilla distinta al azar.
+    # --- Empieza una PARTIDA META nueva: crea al jugador y entra al LOBBY ---
+    #     El oro, los aliados y las mejoras viven en el lobby y se conservan
+    #     entre incursiones (cada vez que sales al modo aventura con el Portero).
+    def new_game(self, kind, seed=None):
+        if seed is not None:
+            self.seed = seed
+        self.player = Player(kind, WIDTH / 2, HEIGHT / 2)
+        self.allies = []
+        self.projectiles = []
+        self.captured = 0
+        self.gold = 0
+        self.herrero_levels = {}
+        self.breed_sel = []
+        self.enter_lobby()
+
+    # --- Coloca a los aliados en circulo alrededor del jugador ---
+    def _place_allies(self):
+        p = self.player
+        for k, a in enumerate(self.allies):
+            ang = k / max(1, len(self.allies)) * math.tau
+            a.x = p.x + math.cos(ang) * (a.radius + p.radius + 22)
+            a.y = p.y + math.sin(ang) * (a.radius + p.radius + 22)
+            a.clamp_room()
+
+    # --- Entra al LOBBY (hub): el jugador se cura y los aliados lo siguen ---
+    def enter_lobby(self):
+        self.lobby = worldmod.make_lobby()
+        self.cur = self.lobby
+        self.rooms = {}
+        self.projectiles = []
+        self.shop_npc = None
+        p = self.player
+        p.x, p.y = WIDTH / 2, HEIGHT / 2
+        p.hp = p.max_hp            # en el lobby se descansa y se cura
+        p.vx = p.vy = 0.0
+        self._place_allies()
+        self.transition_lock = 0.3
+        self.state = LOBBY
+        self.flash_msg("Hablá con el Portero para entrar al modo aventura")
+
+    # --- Entra al MODO AVENTURA (dungeon): genera el mundo y baja al jugador ---
     #     Si se pasa "seed" (o se fijo en el constructor, para tests) se respeta.
-    def start_run(self, kind, seed=None):
+    def enter_dungeon(self, seed=None):
         if seed is None:
             seed = self.seed if self.seed is not None else random.randrange(1, 2 ** 31)
         self.current_seed = seed
         self.rooms, self.start = worldmod.generate(num_rooms=7, seed=seed)
         self.cur = self.rooms[self.start]
         self.cur.spawn()
-        cx, cy = WIDTH / 2, HEIGHT / 2
-        self.player = Player(kind, cx, cy - 60)
-        self.allies = []
+        p = self.player
+        p.x, p.y = WIDTH / 2, HEIGHT / 2 - 60
+        p.hp = p.max_hp
         self.projectiles = []
-        self.captured = 0
-        self.gold = 0
         self.shop_npc = None
+        self._place_allies()
+        self.transition_lock = 0.3
         self.state = PLAY
-        self.flash_msg("Encuentra el jefe y limpia la avenida")
+        self.flash_msg("Encuentra al jefe y limpia la avenida")
 
-    # --- Reinicia la partida con la MISMA semilla (mismo mundo) ---
+    # --- Reinicia la incursion con la MISMA semilla (mismo mundo) ---
     def restart_world(self):
-        self.start_run(self.player.kind, seed=self.current_seed)
+        self.enter_dungeon(seed=self.current_seed)
 
     # --- Genera un mundo NUEVO con otra semilla (cambia el mapa) ---
     def new_world(self):
         self.seed = None
-        self.start_run(self.player.kind)
+        self.enter_dungeon()
 
     # --- Mensaje temporal (abajo de la pantalla) ---
     def flash_msg(self, m):
@@ -142,18 +190,58 @@ class Game:
                     self.state = CHOOSE
             elif self.state == CHOOSE:
                 if e.key in (pygame.K_1, pygame.K_KP1):
-                    self.start_run(GANG[0])
+                    self.new_game(GANG[0])
                 elif e.key in (pygame.K_2, pygame.K_KP2):
-                    self.start_run(GANG[1])
+                    self.new_game(GANG[1])
                 elif e.key in (pygame.K_3, pygame.K_KP3):
-                    self.start_run(GANG[2])
+                    self.new_game(GANG[2])
                 elif e.key == pygame.K_ESCAPE:
                     self.state = MENU
             elif self.state in (WIN, LOSE):
-                if e.key == pygame.K_r:
-                    self.reset()
+                if e.key in (pygame.K_r, pygame.K_RETURN):
+                    self.enter_lobby()   # volver al hub con lo ganado
                 elif e.key == pygame.K_ESCAPE:
                     self.reset()
+            elif self.state == LOBBY:
+                if e.key == pygame.K_ESCAPE:
+                    self.reset()
+            elif self.state == CRIADERO:
+                if e.key == pygame.K_ESCAPE:
+                    self.state = LOBBY
+                    self.breed_sel = []
+                elif e.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                    self.do_breed()
+                elif e.key in (pygame.K_1, pygame.K_KP1):
+                    self.criadero_toggle(0)
+                elif e.key in (pygame.K_2, pygame.K_KP2):
+                    self.criadero_toggle(1)
+                elif e.key in (pygame.K_3, pygame.K_KP3):
+                    self.criadero_toggle(2)
+                elif e.key in (pygame.K_4, pygame.K_KP4):
+                    self.criadero_toggle(3)
+                elif e.key in (pygame.K_5, pygame.K_KP5):
+                    self.criadero_toggle(4)
+                elif e.key in (pygame.K_6, pygame.K_KP6):
+                    self.criadero_toggle(5)
+                elif e.key in (pygame.K_7, pygame.K_KP7):
+                    self.criadero_toggle(6)
+                elif e.key in (pygame.K_8, pygame.K_KP8):
+                    self.criadero_toggle(7)
+                elif e.key in (pygame.K_9, pygame.K_KP9):
+                    self.criadero_toggle(8)
+                elif e.key in (pygame.K_0, pygame.K_KP0):
+                    self.criadero_toggle(9)
+            elif self.state == HERRERIA:
+                if e.key == pygame.K_ESCAPE:
+                    self.state = LOBBY
+                elif e.key in (pygame.K_1, pygame.K_KP1):
+                    self.buy_herreria(0)
+                elif e.key in (pygame.K_2, pygame.K_KP2):
+                    self.buy_herreria(1)
+                elif e.key in (pygame.K_3, pygame.K_KP3):
+                    self.buy_herreria(2)
+                elif e.key in (pygame.K_4, pygame.K_KP4):
+                    self.buy_herreria(3)
             elif self.state == PLAY:
                 if e.key == pygame.K_e:
                     self.try_capture()
@@ -168,11 +256,13 @@ class Game:
                     self.restart_world()
                 elif e.key == pygame.K_n:
                     self.new_world()
+                elif e.key == pygame.K_l:
+                    self.enter_lobby()
                 elif e.key == pygame.K_m:
                     self.reset()
             elif self.state == SHOP:
                 if e.key == pygame.K_ESCAPE:
-                    self.state = PLAY
+                    self.state = self.shop_from or PLAY
                 elif e.key in (pygame.K_1, pygame.K_KP1):
                     self.buy(0)
                 elif e.key in (pygame.K_2, pygame.K_KP2):
@@ -187,13 +277,21 @@ class Game:
                 if self.state == CHOOSE:
                     idx = self.card_at(e.pos)
                     if idx is not None:
-                        self.start_run(GANG[idx])
-                elif self.state == PLAY:
+                        self.new_game(GANG[idx])
+                elif self.state in (PLAY, LOBBY):
                     self.click_npc(e.pos)
                 elif self.state == SHOP:
                     idx = self.shop_item_at(e.pos)
                     if idx is not None:
                         self.buy(idx)
+                elif self.state == CRIADERO:
+                    self.criadero_click(e.pos)
+                elif self.state == HERRERIA:
+                    idx = self.herreria_item_at(e.pos)
+                    if idx is not None:
+                        self.buy_herreria(idx)
+            elif e.button == 3 and self.state == CRIADERO:
+                self.criadero_release(e.pos)
 
     # --- Clic en un NPC: abre tienda (mercader) o muestra su frase ---
     def click_npc(self, pos):
@@ -207,7 +305,15 @@ class Game:
                     return
                 if n.tienda:
                     self.shop_npc = n
+                    self.shop_from = self.state
                     self.state = SHOP
+                elif n.criador:
+                    self.breed_sel = []
+                    self.state = CRIADERO
+                elif n.herrero:
+                    self.state = HERRERIA
+                elif n.portero:
+                    self.enter_dungeon()
                 else:
                     self.set_center(n.data.get("texto", "..."), 2.4)
                 return
@@ -250,6 +356,142 @@ class Game:
                 return i
         return None
 
+    # ========================================================================
+    # CRIADERO (crianza): combina 2 aliados y crea una cria mejorada.
+    # ========================================================================
+
+    # --- Coste de criar segun la generacion de los padres ---
+    def breed_cost(self, a, b):
+        gen = max(getattr(a, "gen", 1), getattr(b, "gen", 1))
+        return BREED_COST_BASE + BREED_COST_STEP * (gen - 1)
+
+    # --- Alterna la seleccion de un aliado como padre (por indice) ---
+    def criadero_toggle(self, idx):
+        if idx < 0 or idx >= len(self.allies):
+            return
+        a = self.allies[idx]
+        if a in self.breed_sel:
+            self.breed_sel.remove(a)
+        elif len(self.breed_sel) < 2:
+            self.breed_sel.append(a)
+        else:
+            self.breed_sel.pop(0)      # reemplaza al primero
+            self.breed_sel.append(a)
+
+    # --- Clic en el panel del Criadero: filas (padres) o boton CRIAR ---
+    def criadero_click(self, pos):
+        if self.criadero_breed_rect().collidepoint(pos):
+            self.do_breed()
+            return
+        for i, r in enumerate(self.criadero_row_rects()):
+            if r.collidepoint(pos):
+                self.criadero_toggle(i)
+                return
+
+    # --- Clic derecho en una fila: liberar a ese aliado (deja el hueco) ---
+    def criadero_release(self, pos):
+        for i, r in enumerate(self.criadero_row_rects()):
+            if r.collidepoint(pos):
+                a = self.allies[i]
+                if a in self.breed_sel:
+                    self.breed_sel.remove(a)
+                self.allies.remove(a)
+                self.flash_msg(f"Liberaste a {a.nombre}")
+                self._place_allies()
+                return
+
+    # --- Ejecuta la crianza de los dos padres seleccionados ---
+    def do_breed(self):
+        if len(self.breed_sel) != 2:
+            self.flash_msg("Elegi dos padres (clic o teclas 1-9, 0)")
+            return
+        if len(self.allies) >= TEAM_MAX:
+            self.flash_msg("Equipo lleno: libera un animal (clic derecho) para criar")
+            return
+        cost = self.breed_cost(self.breed_sel[0], self.breed_sel[1])
+        if self.gold < cost:
+            self.flash_msg("No te alcanza el oro para criar")
+            return
+        child = breed_allies(self.breed_sel[0], self.breed_sel[1])
+        # La cria aparece al lado del jugador
+        child.x = self.player.x + random.uniform(-40, 40)
+        child.y = self.player.y + random.uniform(30, 60)
+        child.clamp_room()
+        self.allies.append(child)
+        self.gold -= cost
+        self.breed_sel = []
+        extra = "  ¡MUTACION!" if getattr(child, "mutated", False) else ""
+        self.set_center(f"Nacio una cria Gen {child.gen}!{extra}", 1.8)
+
+    # --- Rectangulos de las filas de padres en el Criadero ---
+    def criadero_row_rects(self):
+        p = self.criadero_panel()
+        left = p.x + 24
+        top = p.y + 132
+        cw = (p.width - 48 - 24) // 2
+        rh = 44
+        gap = 10
+        rects = []
+        for i in range(len(self.allies)):
+            col = i // 5
+            row = i % 5
+            rects.append(pygame.Rect(left + col * (cw + 24), top + row * (rh + gap), cw, rh))
+        return rects
+
+    def criadero_panel(self):
+        r = pygame.Rect(0, 0, 800, 560)
+        r.center = (WIDTH // 2, HEIGHT // 2)
+        return r
+
+    def criadero_breed_rect(self):
+        r = pygame.Rect(0, 0, 260, 52)
+        r.center = (WIDTH // 2, self.criadero_panel().bottom - 40)
+        return r
+
+    # ========================================================================
+    # HERRERIA (poderes): mejoras permanentes del jugador, coste creciente.
+    # ========================================================================
+    def herrero_price(self, idx):
+        item = HERRERO_ITEMS[idx]
+        level = self.herrero_levels.get(item["key"], 0)
+        return item["base"] + item["step"] * level
+
+    def herrero_rects(self):
+        w = 560
+        x = WIDTH // 2 - w // 2
+        y0 = HEIGHT // 2 - 120
+        return [pygame.Rect(x, y0 + i * 72, w, 64) for i in range(len(HERRERO_ITEMS))]
+
+    def herreria_item_at(self, pos):
+        for i, r in enumerate(self.herrero_rects()):
+            if r.collidepoint(pos):
+                return i
+        return None
+
+    def buy_herreria(self, idx):
+        if idx < 0 or idx >= len(HERRERO_ITEMS):
+            return
+        price = self.herrero_price(idx)
+        if self.gold < price:
+            self.flash_msg("No te alcanza el oro")
+            return
+        item = HERRERO_ITEMS[idx]
+        p = self.player
+        key = item["key"]
+        amt = item["amount"]
+        if key == "hp":
+            p.max_hp += amt
+            p.hp += amt
+        elif key == "danio":
+            p.damage += amt
+        elif key == "vel":
+            p.speed += amt
+        elif key == "dash":
+            p.dash_damage += amt
+        self.gold -= price
+        self.herrero_levels[key] = self.herrero_levels.get(key, 0) + 1
+        self.set_center(f"Mejoraste {item['label']} (Nv {self.herrero_levels[key]})", 1.4)
+
     # --- Rectangulos de las 3 cartas de seleccion ---
     def card_rects(self):
         cw, ch = 250, 300
@@ -271,7 +513,9 @@ class Game:
         if self.state == MENU:
             self.state = CHOOSE
         elif self.state == CHOOSE:
-            self.start_run(GANG[1])
+            self.new_game(GANG[1])
+        elif self.state == LOBBY:
+            self.enter_dungeon()
 
     # --- Direccion de movimiento: teclado (WASD/flechas) o aleatoria en headless ---
     def movement(self):
@@ -310,6 +554,21 @@ class Game:
             self.transition_lock = max(0.0, self.transition_lock - dt)
         if self.state == PLAY:
             self.update_play(dt)
+        elif self.state == LOBBY:
+            self.update_lobby(dt)
+
+    # --- Update del LOBBY: solo el jugador, los aliados y los NPCs se mueven ---
+    def update_lobby(self, dt):
+        p = self.player
+        dx, dy = self.movement()
+        p.handle_input(dt, dx, dy, self.aim_pos())
+        p.tick_timers(dt)
+        for n in self.cur.npcs:
+            n.update(dt)
+        for a in self.allies:
+            if a.alive:
+                a.update(dt, p, [], self.projectiles)
+        self.separate_all()
 
     # --- Update de la partida: jugador, enemigos, aliados y proyectiles ---
     def update_play(self, dt):
@@ -474,7 +733,7 @@ class Game:
             dy = t.y - p.y
             reach = p.radius + DASH_REACH + t.radius
             if dx * dx + dy * dy <= reach * reach:
-                t.take_damage(DASH_DAMAGE)
+                t.take_damage(p.dash_damage)
                 t._dash_mark = p.dash_seq
                 ang = math.atan2(dy, dx)
                 t.knock_x = math.cos(ang) * DASH_KNOCK
@@ -604,16 +863,23 @@ class Game:
             self.draw_menu()
         elif self.state == CHOOSE:
             self.draw_choose()
-        elif self.state in (PLAY, WIN, LOSE, PAUSE, SHOP):
+        elif self.state == LOBBY:
+            self.draw_play()
+            self.draw_lobby()
+        elif self.state in (PLAY, WIN, LOSE, PAUSE, SHOP, CRIADERO, HERRERIA):
             self.draw_play()
             if self.state == WIN:
-                self.draw_over("VICTORIA", "Toda la avenida es tuya ahora que venciste al jefe.", GOLD)
+                self.draw_over("VICTORIA", "Venciste al jefe. Volve al lobby a criar y mejorar.", GOLD)
             elif self.state == LOSE:
-                self.draw_over("DERROTA", "Tu animal cayo en combate.", HP_RED)
+                self.draw_over("DERROTA", "Tu animal cayo. Volve al lobby e intenta de nuevo.", HP_RED)
             elif self.state == PAUSE:
                 self.draw_pause()
             elif self.state == SHOP:
                 self.draw_shop()
+            elif self.state == CRIADERO:
+                self.draw_criadero()
+            elif self.state == HERRERIA:
+                self.draw_herreria()
         if not self.headless:
             pygame.display.flip()
 
@@ -699,6 +965,8 @@ class Game:
             x, y = int(n.x), int(n.y)
             t = n.t * 0.6
             bob = math.sin(t) * 3
+            if n.portero:
+                self.draw_portal(s, x, y, bob)
             body_col = n.data.get("body", (214, 170, 96))
             accent_col = n.data.get("accent", (150, 108, 52))
             dark_col = tuple(max(0, c - 60) for c in body_col)
@@ -733,6 +1001,12 @@ class Game:
             pygame.draw.circle(s, (30, 26, 32), (x + eye_dx, head_cy - 1), 1)
             if n.tienda:
                 ui.text(s, self.fonts, "TIENDA [clic]", "tiny", x, head_cy - head_r - 14, GOLD, center=True)
+            elif n.criador:
+                ui.text(s, self.fonts, "CRIADERO [clic]", "tiny", x, head_cy - head_r - 14, GOLD, center=True)
+            elif n.herrero:
+                ui.text(s, self.fonts, "HERRERIA [clic]", "tiny", x, head_cy - head_r - 14, GOLD, center=True)
+            elif n.portero:
+                ui.text(s, self.fonts, "MODO AVENTURA [clic]", "tiny", x, head_cy - head_r - 14, GOLD, center=True)
             else:
                 ui.text(s, self.fonts, n.nombre, "tiny", x, head_cy - head_r - 14, TEXT_DIM, center=True)
 
@@ -775,6 +1049,22 @@ class Game:
                            (ring.get_width() // 2, ring.get_height() // 2),
                            int(p.radius * 1.7), 3)
         s.blit(ring, ring.get_rect(center=(int(p.x), int(p.y))))
+
+    # --- Portal del Portero (lobby): anillo luminoso pulsante ---
+    def draw_portal(self, s, x, y, bob=0.0):
+        phase = pygame.time.get_ticks() / 1000.0
+        r = int(34 + math.sin(phase * 3) * 3)
+        c = (r + 12, r + 12)
+        ring = pygame.Surface((c[0] * 2, c[1] * 2), pygame.SRCALPHA)
+        pygame.draw.circle(ring, (70, 132, 108, 80), c, r + 10)
+        pygame.draw.circle(ring, (120, 190, 160, 150), c, r, 4)
+        pygame.draw.circle(ring, (170, 230, 200, 190), c, int(r * 0.6), 3)
+        for i in range(6):
+            a = phase * 2 + i * math.tau / 6
+            px = c[0] + math.cos(a) * r * 0.8
+            py = c[1] + math.sin(a) * r * 0.8
+            pygame.draw.circle(ring, (200, 245, 220, 200), (int(px), int(py)), 3)
+        s.blit(ring, ring.get_rect(center=(x, int(y + bob) - 4)))
 
     # --- Dibuja un luchador: sprite, sombra, marcador y barra de vida ---
     def draw_fighter(self, s, f, is_player=False):
@@ -869,7 +1159,8 @@ class Game:
             ui.text(s, self.fonts, label, "tiny", dbar.centerx, dbar.centery,
                     WHITE, center=True)
 
-        ui.draw_minimap(s, self.fonts, self.rooms, (self.cur.gx, self.cur.gy))
+        if self.state != LOBBY and self.rooms:
+            ui.draw_minimap(s, self.fonts, self.rooms, (self.cur.gx, self.cur.gy))
 
         if self.msg_t > 0:
             ui.text(s, self.fonts, self.msg, "small", WIDTH // 2, HEIGHT - 46, TEXT, center=True)
@@ -883,7 +1174,7 @@ class Game:
     def draw_pause(self):
         s = self.screen
         ui.dim_screen(s, 175)
-        panel = pygame.Rect(0, 0, 540, 336)
+        panel = pygame.Rect(0, 0, 540, 366)
         panel.center = (WIDTH // 2, HEIGHT // 2)
         ui.panel(s, panel, fill=(24, 23, 32), border=(96, 90, 116), radius=14)
         cx = WIDTH // 2
@@ -895,7 +1186,8 @@ class Game:
         ui.text(s, self.fonts, "ESC / ENTER    Continuar", "small", cx, y + 226, TEXT, center=True)
         ui.text(s, self.fonts, "R    Reiniciar este mundo  (misma semilla)", "small", cx, y + 254, TEXT, center=True)
         ui.text(s, self.fonts, "N    Mundo nuevo  (semilla nueva)", "small", cx, y + 282, TEXT, center=True)
-        ui.text(s, self.fonts, "M    Volver al menu", "small", cx, y + 310, TEXT_DIM, center=True)
+        ui.text(s, self.fonts, "L    Volver al lobby  (hub)", "small", cx, y + 310, TEXT, center=True)
+        ui.text(s, self.fonts, "M    Volver al menu", "small", cx, y + 338, TEXT_DIM, center=True)
 
     # --- Tienda (SHOP) ---
     def draw_shop(self):
@@ -920,6 +1212,107 @@ class Game:
         ui.text(s, self.fonts, f"Oro: {self.gold}", "small", cx, y + 390 - 60, GOLD, center=True)
         ui.text(s, self.fonts, "1-4 o CLIC para comprar  |  ESC para volver", "tiny", cx, y + 390 - 20, TEXT_DIM, center=True)
 
+    # --- Texto de ayuda del LOBBY (hub) ---
+    def draw_lobby(self):
+        s = self.screen
+        cx = WIDTH // 2
+        ui.text(s, self.fonts, "LOBBY", "mid", cx, HEIGHT - 132, GOLD, center=True)
+        ui.text(s, self.fonts,
+                "PORTERO: modo aventura  ·  CRIADERO: criar  ·  HERRERIA: mejorar poderes  ·  MERCADER: comprar",
+                "small", cx, HEIGHT - 104, TEXT, center=True)
+        ui.text(s, self.fonts,
+                "WASD / Flechas mover   ·   CLIC sobre un NPC para hablar   ·   ESC salir al menú",
+                "tiny", cx, HEIGHT - 80, TEXT_DIM, center=True)
+
+    # --- Pantalla del Criadero (elegir 2 padres y criar una cria mejorada) ---
+    def draw_criadero(self):
+        s = self.screen
+        ui.dim_screen(s, 185)
+        p = self.criadero_panel()
+        ui.panel(s, p, fill=(24, 23, 32), border=(96, 90, 116), radius=14)
+        cx = WIDTH // 2
+        ui.text(s, self.fonts, "CRIADERO", "title", cx, p.y + 40, GOLD, center=True)
+        ui.text(s, self.fonts,
+                "Elegí DOS padres: la cría hereda lo mejor de cada uno y sube sus estadísticas.",
+                "small", cx, p.y + 84, TEXT, center=True)
+        ui.text(s, self.fonts,
+                f"Oro: {self.gold}   ·   Equipo {len(self.allies)}/{TEAM_MAX}   ·   Clic-derecho libera a un animal",
+                "tiny", cx, p.y + 108, TEXT_DIM, center=True)
+
+        if not self.allies:
+            ui.text(s, self.fonts, "No tenes animales. Captura algunos en el modo aventura.",
+                    "mid", cx, p.y + 260, TEXT_DIM, center=True)
+        rects = self.criadero_row_rects()
+        for i, (a, r) in enumerate(zip(self.allies, rects)):
+            sel = a in self.breed_sel
+            hover = r.collidepoint(pygame.mouse.get_pos()) if not self.headless else False
+            fill = (58, 48, 74) if sel else ((38, 36, 48) if hover else (30, 28, 38))
+            ui.panel(s, r, fill=fill, border=GOLD if sel else (80, 76, 94), radius=9)
+            key = "0" if i == 9 else str(i + 1)
+            ui.text(s, self.fonts, f"[{key}]", "tiny", r.x + 8, r.y + 6, GOLD)
+            ui.text(s, self.fonts, f"{a.nombre}  Gen {getattr(a, 'gen', 1)}", "small", r.x + 42, r.y + 5, TEXT)
+            ui.text(s, self.fonts, f"HP {int(a.max_hp)}   DMG {int(a.damage)}   VEL {int(a.speed)}",
+                    "tiny", r.x + 42, r.y + 25, TEXT_DIM)
+            if sel:
+                ui.text(s, self.fonts, "PADRE", "tiny", r.right - 12, r.centery, GOLD,
+                        center_y=True, align_right=True)
+
+        # --- Resumen de la crianza + coste ---
+        fy = p.bottom - 150
+        if len(self.breed_sel) == 2:
+            a, b = self.breed_sel
+            prev = breed_preview(a, b)
+            ui.text(s, self.fonts, f"Padres: {a.nombre} + {b.nombre}", "small", cx, fy, TEXT, center=True)
+            ui.text(s, self.fonts,
+                    f"Cría estimada ({ANIMALS[prev['kind']]['nombre']}, Gen {prev['gen']}):  "
+                    f"HP {int(prev['hp'])}   DMG {int(prev['damage'])}   VEL {int(prev['speed'])}",
+                    "small", cx, fy + 26, HP_GREEN, center=True)
+            ui.text(s, self.fonts, f"Coste: {self.breed_cost(a, b)} oro", "small", cx, fy + 52, GOLD, center=True)
+        else:
+            ui.text(s, self.fonts, f"Elegí {2 - len(self.breed_sel)} padre(s) más...",
+                    "small", cx, fy + 26, TEXT_DIM, center=True)
+
+        # --- Boton CRIAR ---
+        br = self.criadero_breed_rect()
+        can = False
+        if len(self.breed_sel) == 2:
+            can = (len(self.allies) < TEAM_MAX and
+                   self.gold >= self.breed_cost(self.breed_sel[0], self.breed_sel[1]))
+        hover = br.collidepoint(pygame.mouse.get_pos()) if not self.headless else False
+        ui.panel(s, br, fill=(70, 58, 96) if can else (40, 38, 48),
+                 border=GOLD if (can and hover) else ((120, 110, 150) if can else (70, 66, 84)), radius=10)
+        ui.text(s, self.fonts, "CRIAR  [ENTER]", "mid", br.centerx, br.centery,
+                WHITE if can else TEXT_DIM, center=True)
+        ui.text(s, self.fonts, "ESC volver", "tiny", cx, p.bottom - 8, TEXT_DIM, center=True)
+
+    # --- Pantalla de la Herreria (mejoras permanentes del jugador) ---
+    def draw_herreria(self):
+        s = self.screen
+        ui.dim_screen(s, 185)
+        panel = pygame.Rect(0, 0, 620, 500)
+        panel.center = (WIDTH // 2, HEIGHT // 2)
+        ui.panel(s, panel, fill=(24, 23, 32), border=(96, 90, 116), radius=14)
+        cx = WIDTH // 2
+        y = panel.y
+        ui.text(s, self.fonts, "HERRERIA", "title", cx, y + 40, GOLD, center=True)
+        ui.text(s, self.fonts, "Mejoras permanentes para tu animal (se conservan entre partidas)",
+                "small", cx, y + 86, TEXT, center=True)
+        for i, item in enumerate(HERRERO_ITEMS):
+            r = self.herrero_rects()[i]
+            hover = r.collidepoint(pygame.mouse.get_pos()) if not self.headless else False
+            level = self.herrero_levels.get(item["key"], 0)
+            price = self.herrero_price(i)
+            can = self.gold >= price
+            ui.panel(s, r, fill=(36, 34, 46) if hover else (30, 28, 38),
+                     border=GOLD if (can and hover) else (80, 76, 94), radius=10)
+            ui.text(s, self.fonts, f"[{i+1}] {item['label']}", "small", r.x + 16, r.y + 10, TEXT)
+            ui.text(s, self.fonts, f"{item['desc']}   (Nv {level})", "tiny", r.x + 16, r.y + 34, TEXT_DIM)
+            ui.text(s, self.fonts, f"{price} Oro", "small", r.right - 16, r.centery,
+                    GOLD if can else HP_RED, center_y=True, align_right=True)
+        ui.text(s, self.fonts, f"Oro: {self.gold}", "small", cx, panel.bottom - 54, GOLD, center=True)
+        ui.text(s, self.fonts, "1-4 o CLIC para mejorar  |  ESC para volver", "tiny", cx,
+                panel.bottom - 22, TEXT_DIM, center=True)
+
     # --- Pantalla final de victoria / derrota ---
     def draw_over(self, title, sub, color):
         s = self.screen
@@ -927,4 +1320,4 @@ class Game:
         ui.text(s, self.fonts, title, "title", WIDTH // 2, HEIGHT // 2 - 50, color, center=True)
         ui.text(s, self.fonts, sub, "mid", WIDTH // 2, HEIGHT // 2 + 20, TEXT, center=True)
         ui.text(s, self.fonts, f"Animales capturados: {self.captured}", "small", WIDTH // 2, HEIGHT // 2 + 60, TEXT_DIM, center=True)
-        ui.text(s, self.fonts, "Pulsa R para volver al menu", "small", WIDTH // 2, HEIGHT // 2 + 100, WHITE, center=True)
+        ui.text(s, self.fonts, "Pulsa R para volver al lobby", "small", WIDTH // 2, HEIGHT // 2 + 100, WHITE, center=True)

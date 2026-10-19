@@ -226,7 +226,23 @@ NPCS = {
         nombre="Viajero", body=(126, 168, 214), accent=(74, 104, 152),
         tienda=False, texto="Dicen que el jefe vive en la sala mas profunda...",
     ),
+    # --- NPCs exclusivos del LOBBY (hub): no aparecen en el modo aventura ---
+    "criador": dict(
+        nombre="Criador", body=(178, 134, 214), accent=(112, 78, 152),
+        criador=True, texto="Traeme dos animales y saco una cria superior.",
+    ),
+    "herrero": dict(
+        nombre="Herrero", body=(214, 132, 96), accent=(150, 80, 52),
+        herrero=True, texto="Acero tus poderes... si pagas bien.",
+    ),
+    "portero": dict(
+        nombre="Portero", body=(120, 190, 160), accent=(70, 132, 108),
+        portero=True, texto="Listo para salir a la calle? Habla conmigo.",
+    ),
 }
+
+# --- NPCs que pueden aparecer en las salas del modo aventura (dungeon) ---
+DUNGEON_NPCS = ["mercader", "viajero"]
 
 # --- Items de la tienda ---
 #   key   -> que efecto aplica
@@ -238,4 +254,31 @@ SHOP_ITEMS = [
     dict(key="vida",  label="Vitalidad", precio=45, desc="+25 vida maxima"),
     dict(key="danio", label="Fuerza",    precio=45, desc="+2 de dano"),
     dict(key="vel",   label="Botas",     precio=40, desc="+18 velocidad"),
+]
+
+# ============================================================================
+# CRIANZA (LOBBY) - el Criador combina DOS aliados y nace una cria mejorada.
+#   Se conservan los padres; la cria ocupa un hueco libre del equipo.
+#   Cada estadistica hereda lo mejor de los padres y sube un % (con variacion).
+#   La "generacion" (gen) sube 1 por cria y encarece el coste.
+# ============================================================================
+BREED_COST_BASE = 120    # coste en oro de la primera crianza
+BREED_COST_STEP = 70     # oro extra por cada generacion de los padres
+BREED_HP_GAIN = 1.12     # multiplicador de vida de la cria sobre los padres
+BREED_DMG_GAIN = 1.12    # multiplicador de dano de la cria
+BREED_SPD_GAIN = 1.07    # multiplicador de velocidad de la cria
+BREED_VAR = 0.06         # variacion aleatoria (+/-) aplicada a cada estadistica
+BREED_MUTATION_CHANCE = 0.15   # probabilidad de "mutacion" (mejora extra grande)
+BREED_MUTATION_MULT = 1.6      # cuanto se multiplica la mejora si muta
+
+# ============================================================================
+# HERRERIA (LOBBY) - el Herrero vende mejoras PERMANENTES del animal jugador.
+#   price = base + step * nivel ; amount = cuanto sube cada compra.
+#   Las mejoras se conservan entre partidas (el jugador no se recrea).
+# ============================================================================
+HERRERO_ITEMS = [
+    dict(key="hp",    label="Coraza",    base=70, step=30, amount=25, desc="+25 vida maxima"),
+    dict(key="danio", label="Garras",    base=70, step=30, amount=4,  desc="+4 dano"),
+    dict(key="vel",   label="Reflejos",  base=60, step=25, amount=14, desc="+14 velocidad"),
+    dict(key="dash",  label="Embestida", base=90, step=35, amount=15, desc="+15 dano de dash"),
 ]

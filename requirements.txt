@@ -1,0 +1,3 @@
+# Dependencias del juego (Fauna Callejera)
+# pygame-ce es drop-in compatible con pygame (provee el modulo "pygame").
+pygame-ce>=2.5.2
