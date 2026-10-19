@@ -25,7 +25,7 @@
 - Crianza (Criadero): keeps both parents, child needs a free team slot; cost = `BREED_COST_BASE + BREED_COST_STEP*(gen-1)`. `entities.breed_allies`/`breed_preview` take the best of each parent's stats, apply `BREED_*_GAIN` + `BREED_VAR`, and can mutate. Allies carry `gen` (generation). Right-click a row to release an ally.
 - Herreria: permanent player upgrades from `settings.HERRERO_ITEMS` (price scales with level). Player dash damage is per-instance (`Player.dash_damage`).
 - Trampas: los `basurero` tienen `TRAP_CHANCE` de estar trampeados (`Obstacle.trapped`). Al romperse (`Game.trigger_trap`) hacen dano en area (`TRAP_RADIUS`/`TRAP_DAMAGE`) a jugador/aliados/enemigos y envenenan al jugador (`POISON_TIME`/`POISON_TICK`/`POISON_DAMAGE`), tickeado en `update_play`. El veneno usa `take_damage(..., ignore_invuln=True)`.
-- Jefe: `damage_reduction` escala con los aliados vivos (`BOSS_DR_PER_ALLY`, tope `BOSS_DR_MAX`=40%), se recalcula en `update_play` y `Fighter.take_damage` lo aplica.
+- Jefe: `damage_reduction` escala con los aliados vivos (`BOSS_DR_PER_ALLY`, tope `BOSS_DR_MAX`=40%), se recalcula en `update_play` y `Fighter.take_damage` lo aplica (se "normaliza" al morir aliados). Ademas tiene un **salto anti-aliados** (`Enemy._pick_ally`/`_jump_land`): se eleva y cae sobre el aliado vivo mas debil (`BOSS_JUMP_*`), hace `BOSS_ALLY_DAMAGE_MULT`x de dano a los aliados y dano normal al jugador si lo alcanza. `Enemy.update` recibe `allies` desde `update_play`.
 - States/animation priority enforced by sprite loader (see sprite/asset docs). Capture/shop parameters live in `settings` (CAPTURE_RANGE, CAPTURE_HP_FRAC, SHOP_ITEMS, SHOP_RANGE, coin amounts).
 
 ## Gotchas & conventions

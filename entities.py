@@ -18,6 +18,8 @@ from settings import (
     BOSS_CHARGE_MIN, BOSS_CHARGE_MAX, BOSS_ABILITY_CD, BOSS_ABILITY_RANGE,
     BOSS_ABILITY_MIN, BOSS_SHOT_DAMAGE, BOSS_SHOT_SPEED, BOSS_SHOT_SIZE,
     BOSS_SHOT_COLOR,
+    BOSS_JUMP_CD, BOSS_JUMP_WINDUP, BOSS_JUMP_RANGE, BOSS_JUMP_RADIUS,
+    BOSS_JUMP_DAMAGE, BOSS_ALLY_DAMAGE_MULT,
     BREED_HP_GAIN, BREED_DMG_GAIN, BREED_SPD_GAIN, BREED_VAR,
     BREED_MUTATION_CHANCE, BREED_MUTATION_MULT,
 )
@@ -254,9 +256,21 @@ class Enemy(Fighter):
         self.charge_t = 0.0        # tiempo de carga restante (0 = no esta cargando)
         self.charge_total = 0.0    # duracion total de la carga actual
         self.ability_cd = 0.0      # enfriamiento de la habilidad
+        # --- Salto anti-aliados (solo el jefe) ---
+        self.jump_t = 0.0          # aviso restante antes de caer (0 = no esta saltando)
+        self.jump_total = 0.0      # duracion total del aviso
+        self.jump_cd = 0.0         # enfriamiento entre saltos
+        self.jump_x = 0.0          # punto de aterrizaje (x)
+        self.jump_y = 0.0          # punto de aterrizaje (y)
+        self.jump_sx = 0.0         # punto de origen del salto (x)
+        self.jump_sy = 0.0         # punto de origen del salto (y)
+        self.jump_impact = 0.0     # efecto de onda expansiva tras aterrizar
 
-    def update(self, dt, player, projectiles):
+    def update(self, dt, player, projectiles, allies=None):
+        allies = allies or []
         self.tick_timers(dt)
+        if self.jump_impact > 0:
+            self.jump_impact = max(0.0, self.jump_impact - dt)
         self.moving = False
         # Si no esta atacando ni siendo empujado, mira hacia "adelante"
         if self.anim <= 0 and self.knock_x == 0 and self.knock_y == 0:
@@ -276,9 +290,36 @@ class Enemy(Fighter):
             if abs(self.knock_y) < 8:
                 self.knock_y = 0.0
 
-        # --- Habilidad del jefe: se detiene, carga y lanza un proyectil ---
+        # --- Habilidades del jefe ---
         if self.boss:
             self.ability_cd = max(0.0, self.ability_cd - dt)
+            self.jump_cd = max(0.0, self.jump_cd - dt)
+            # --- Salto anti-aliados: se eleva y cae sobre un aliado ---
+            if self.jump_t > 0:
+                self.jump_t -= dt
+                # Viaja hacia el punto de caida a lo largo del aviso (salto)
+                t = 1.0 - max(0.0, self.jump_t) / max(0.001, self.jump_total)
+                self.x = self.jump_sx + (self.jump_x - self.jump_sx) * t
+                self.y = self.jump_sy + (self.jump_y - self.jump_sy) * t
+                self.facing = math.atan2(self.jump_y - self.jump_sy, self.jump_x - self.jump_sx)
+                if self.jump_t <= 0:
+                    self._jump_land(player, allies)
+                    self.jump_cd = BOSS_JUMP_CD
+                self.clamp_room()
+                return
+            # Con aliados vivos a tiro, prioriza el salto para eliminarlos
+            if self.jump_cd <= 0:
+                tgt = self._pick_ally(allies)
+                if tgt is not None and \
+                        (tgt.x - self.x) ** 2 + (tgt.y - self.y) ** 2 <= BOSS_JUMP_RANGE ** 2:
+                    self.jump_sx, self.jump_sy = self.x, self.y
+                    self.jump_x, self.jump_y = tgt.x, tgt.y
+                    self.jump_t = BOSS_JUMP_WINDUP
+                    self.jump_total = self.jump_t
+                    self.facing = math.atan2(self.jump_y - self.y, self.jump_x - self.x)
+                    self.clamp_room()
+                    return
+            # Proyectil cargado (se detiene, carga y dispara)
             if self.charge_t > 0:                    # cargando: se queda quieto
                 self.charge_t -= dt
                 self.facing = math.atan2(dy, dx)     # sigue apuntando al jugador
@@ -339,6 +380,29 @@ class Enemy(Fighter):
                         BOSS_SHOT_DAMAGE, "enemy", BOSS_SHOT_COLOR)
         pr.radius = BOSS_SHOT_SIZE
         projectiles.append(pr)
+
+    def _pick_ally(self, allies):
+        # Aliado vivo mas debil: el jefe intenta eliminarlo de un salto
+        best = None
+        best_hp = 1e18
+        for a in allies:
+            if a.alive and a.hp < best_hp:
+                best_hp = a.hp
+                best = a
+        return best
+
+    def _jump_land(self, player, allies):
+        # Aterriza en el punto marcado y golpea en area: mucho mas dano a los
+        # aliados (puede matarlos), dano normal al jugador si lo alcanza.
+        self.x, self.y = self.jump_x, self.jump_y
+        self.clamp_room()
+        self.jump_impact = 0.35
+        r = BOSS_JUMP_RADIUS
+        for a in allies:
+            if a.alive and (a.x - self.x) ** 2 + (a.y - self.y) ** 2 <= (r + a.radius) ** 2:
+                a.take_damage(BOSS_JUMP_DAMAGE * BOSS_ALLY_DAMAGE_MULT)
+        if (player.x - self.x) ** 2 + (player.y - self.y) ** 2 <= (r + player.radius) ** 2:
+            player.take_damage(BOSS_JUMP_DAMAGE)
 
     def _separate(self, other):
         # Empuja suavemente si esta demasiado cerca de "other"

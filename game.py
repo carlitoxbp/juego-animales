@@ -17,7 +17,7 @@ from settings import (
     ANIMALS, GANG, TEAM_MAX, CAPTURE_RANGE, CAPTURE_HP_FRAC,
     SHOP_ITEMS, SHOP_RANGE, COIN_MIN, COIN_MAX, BOSS_COINS,
     DASH_COOLDOWN, DASH_DAMAGE, DASH_KNOCK, DASH_REACH,
-    BOSS_SHOT_COLOR,
+    BOSS_SHOT_COLOR, BOSS_JUMP_RADIUS,
     HERRERO_ITEMS, BREED_COST_BASE, BREED_COST_STEP,
     TRAP_RADIUS, TRAP_DAMAGE, POISON_TIME, POISON_TICK, POISON_DAMAGE,
     BOSS_DR_PER_ALLY, BOSS_DR_MAX,
@@ -604,7 +604,7 @@ class Game:
 
         for e in self.cur.enemies:
             if e.alive:
-                e.update(dt, p, self.projectiles)
+                e.update(dt, p, self.projectiles, self.allies)
 
         for a in self.allies:
             if a.alive:
@@ -1128,8 +1128,13 @@ class Game:
         if is_player and getattr(f, "invuln", 0.0) > 0:
             img = img.copy()
             img.set_alpha(170 if (pygame.time.get_ticks() // 55) % 2 else 70)
-        rect = img.get_rect()
         feet_y = f.y + f.radius * 0.85
+        if f.boss and getattr(f, "jump_t", 0.0) > 0:
+            # Arco del salto: el jefe se eleva durante el aviso
+            total = max(0.001, getattr(f, "jump_total", 1.0))
+            prog = min(1.0, max(0.0, 1.0 - f.jump_t / total))
+            feet_y -= math.sin(prog * math.pi) * 46
+        rect = img.get_rect()
         rect.midbottom = (int(f.x), int(feet_y))
         shadow_w = f.radius * (2.6 if f.boss else 1.9)
         shadow = pygame.Surface((int(shadow_w), int(shadow_w * 0.5)), pygame.SRCALPHA)
@@ -1152,7 +1157,31 @@ class Game:
             pygame.draw.circle(s, GOLD, (int(f.x), int(feet_y - f.radius * 1.4)), int(f.radius * 1.6), 3)
             if getattr(f, "damage_reduction", 0.0) > 0:
                 ui.text(s, self.fonts, f"BLINDAJE -{int(f.damage_reduction * 100)}% daño", "tiny",
-                        int(f.x), int(feet_y - f.radius * 3.4), (150, 210, 255), center=True)
+                        int(f.x), int(feet_y + 16), (150, 210, 255), center=True)
+            # Telegraph del salto: marca donde caera y se cierra con el tiempo
+            if getattr(f, "jump_t", 0.0) > 0:
+                total = max(0.001, getattr(f, "jump_total", 1.0))
+                prog = min(1.0, max(0.0, 1.0 - f.jump_t / total))
+                jx = int(getattr(f, "jump_x", f.x))
+                jy = int(getattr(f, "jump_y", f.y))
+                rr = int(BOSS_JUMP_RADIUS)
+                surf = pygame.Surface((rr * 2 + 24, rr * 2 + 24), pygame.SRCALPHA)
+                c = (rr + 12, rr + 12)
+                pygame.draw.circle(surf, (255, 120, 60, 60), c, rr)
+                pygame.draw.circle(surf, (255, 150, 90, 200), c, rr, 3)
+                pygame.draw.circle(surf, (255, 215, 160, 230), c, max(2, int(rr * (1.0 - prog))), 3)
+                pygame.draw.line(surf, (255, 200, 160, 200), (c[0] - 12, c[1]), (c[0] + 12, c[1]), 2)
+                pygame.draw.line(surf, (255, 200, 160, 200), (c[0], c[1] - 12), (c[0], c[1] + 12), 2)
+                s.blit(surf, surf.get_rect(center=(jx, jy)))
+            # Impacto del salto: onda expansiva tras aterrizar
+            if getattr(f, "jump_impact", 0.0) > 0:
+                k = max(0.0, min(1.0, f.jump_impact / 0.35))
+                rr = int(BOSS_JUMP_RADIUS * (1.5 - k))
+                shock = pygame.Surface((rr * 2 + 20, rr * 2 + 20), pygame.SRCALPHA)
+                c = (rr + 10, rr + 10)
+                pygame.draw.circle(shock, (255, 180, 120, int(190 * k)), c, rr, 5)
+                pygame.draw.circle(shock, (255, 255, 240, int(130 * k)), c, max(2, int(rr * 0.6)), 3)
+                s.blit(shock, shock.get_rect(center=(int(f.x), int(f.y))))
             # Telegraph de la habilidad: el jefe se detiene y carga (anillo que
             # se cierra + brillo creciente) antes de lanzar el proyectil.
             if getattr(f, "charge_t", 0.0) > 0:
