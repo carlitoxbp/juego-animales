@@ -13,7 +13,7 @@ import math
 import random
 import pygame
 from settings import (
-    ANIMALS, PLAY_RECT, NPCS, COIN_RADIUS, COIN_MAGNET, OBSTACLES, TRAP_CHANCE,
+    ANIMALS, HUMANS, PLAY_RECT, NPCS, COIN_RADIUS, COIN_MAGNET, OBSTACLES, TRAP_CHANCE,
     DASH_COOLDOWN, DASH_TIME, DASH_SPEED, DASH_INVULN, DASH_DAMAGE,
     BOSS_CHARGE_MIN, BOSS_CHARGE_MAX, BOSS_ABILITY_CD, BOSS_ABILITY_RANGE,
     BOSS_ABILITY_MIN, BOSS_SHOT_DAMAGE, BOSS_SHOT_SPEED, BOSS_SHOT_SIZE,
@@ -170,7 +170,16 @@ class Fighter:
 class Player(Fighter):
     def __init__(self, kind, x, y):
         super().__init__(kind, x, y, team="player")
-        self.dash_enabled = bool(ANIMALS[kind].get("dash", False))
+        # --- Forma base (humano elegido) y mejoras acumuladas ---
+        #     Las mejoras se guardan aparte para poder cambiar de forma
+        #     (humano <-> animal) sin perderlas.
+        self.human_kind = kind
+        self.bonus_hp = 0.0
+        self.bonus_damage = 0.0
+        self.bonus_speed = 0.0
+        self.bonus_dash = 0.0
+        self.is_human = kind in HUMANS
+        self.dash_enabled = not self.is_human   # el humano solo corre
         self.dash_cd = 0.0          # enfriamiento de dash restante
         self.dash_t = 0.0           # tiempo de dash restante
         self.invuln = 0.0           # invulnerabilidad restante
@@ -179,6 +188,49 @@ class Player(Fighter):
         self.dash_damage = DASH_DAMAGE   # dano del dash (el Herrero lo mejora)
         self.poison_t = 0.0          # tiempo de veneno restante (s)
         self.poison_acc = 0.0        # acumulador hasta el proximo tick de veneno
+
+    # --- Cambia la forma del jugador (humano <-> animal) conservando las
+    #     mejoras compradas y la fraccion de vida actual. ---
+    def set_form(self, kind):
+        s = ANIMALS[kind]
+        frac = self.hp / self.max_hp if self.max_hp > 0 else 1.0
+        self.kind = kind
+        self.nombre = s["nombre"]
+        self.shape = s["shape"]
+        self.body = s["body"]
+        self.accent = s["accent"]
+        self.radius = s["radius"]
+        self.reach = s["reach"]
+        self.cooldown = s["cooldown"]
+        self.ranged = s["ranged"]
+        self.proj_speed = s["proj_speed"]
+        self.max_hp = float(s["hp"]) + self.bonus_hp
+        self.damage = s["damage"] + self.bonus_damage
+        self.speed = s["speed"] + self.bonus_speed
+        self.is_human = kind in HUMANS
+        self.dash_enabled = not self.is_human
+        self.dash_damage = DASH_DAMAGE + self.bonus_dash
+        self.hp = max(1.0, min(self.max_hp, self.max_hp * max(0.0, frac)))
+        self.hurt = 0.0
+        self.flash = 0.0
+
+    # --- Mejoras permanentes (tienda y herreria) ---
+    def add_max_hp(self, amt):
+        self.bonus_hp += amt
+        self.max_hp += amt
+        self.hp += amt
+
+    def add_damage(self, amt):
+        self.bonus_damage += amt
+        self.damage += amt
+
+    def add_speed(self, amt):
+        self.bonus_speed += amt
+        self.speed += amt
+
+    def add_dash_damage(self, amt):
+        self.bonus_dash += amt
+        self.dash_damage += amt
 
     def can_dash(self):
         return self.dash_enabled and not self.dead \

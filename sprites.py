@@ -233,8 +233,53 @@ def _fish(body, accent, opts, frame):
     return parts
 
 
+# --- _human: personaje humano procedural (hombre/mujer). Es un placeholder
+#     hasta que haya sprites personalizados en assets/animales/<kind>/. ---
+def _human(body, accent, opts, frame):
+    skin = body
+    shirt = accent
+    pants = darken(accent, 0.48)
+    hair = darken(body, 0.62)
+    swing = 1 if frame else -1
+    parts = []
+    # Piernas y zapatos (el frame alterna el paso)
+    parts.append(rect(16, 30 + swing, 5, 9, pants))
+    parts.append(rect(24, 30 - swing, 5, 9, pants))
+    parts.append(rect(16, 34 + swing, 6, 4, darken(pants, 0.45)))
+    parts.append(rect(24, 34 - swing, 6, 4, darken(pants, 0.45)))
+    # Pelo largo por detras (mujer)
+    if opts.get("long_hair"):
+        parts.append(ellipse(20, 13, 16, 20, hair))
+    # Torso
+    tw = 12 if opts.get("slim") else 14
+    parts.append(rect(20, 22, tw, 13, shirt))
+    parts.append(ellipse(20, 26, tw - 2, 8, lighten(shirt, 0.16)))
+    # Brazos y manos
+    parts.append(rect(12.5, 21 + swing, 4.5, 12, shirt))
+    parts.append(rect(27.5, 21 - swing, 4.5, 12, shirt))
+    parts.append(circle(12.5, 27 + swing, 2.4, skin))
+    parts.append(circle(27.5, 27 - swing, 2.4, skin))
+    # Cuello y cabeza
+    parts.append(rect(20, 16.5, 5, 6, skin))
+    parts.append(circle(20, 10, 6, skin))
+    # Pelo
+    parts.append(ellipse(20, 5.5, 13, 8, hair))
+    if opts.get("long_hair"):
+        parts.append(ellipse(14, 12, 4, 12, hair))
+        parts.append(ellipse(26, 12, 4, 12, hair))
+    # Cara: ojos y boca
+    parts.append(circle(17.8, 10, 1.2, (34, 30, 38)))
+    parts.append(circle(22.2, 10, 1.2, (34, 30, 38)))
+    parts.append(line(19, 13, 21, 13, 1, darken(skin, 0.45)))
+    return parts
+
+
 # --- _build_parts: elige el cuerpo segun "shape" y arma la lista de partes ---
 def _build_parts(shape, body, accent, frame):
+    if shape == "human_m":
+        return _human(body, accent, dict(), frame)
+    if shape == "human_f":
+        return _human(body, accent, dict(long_hair=True, slim=True), frame)
     if shape == "dog":
         opts = dict(tail="bushy", ear="floppy", snout=True, collar=True,
                     head=(28, 14, 7), blaze=None)

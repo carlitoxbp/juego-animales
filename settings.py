@@ -57,9 +57,25 @@ PLAY_RECT = pygame.Rect(WALL_T, WALL_T, WIDTH - 2 * WALL_T, HEIGHT - 2 * WALL_T)
 #   proj_speed -> velocidad del proyectil (si ranged)
 #   body/accent-> colores base y de acento del sprite
 #   desc       -> descripcion para la pantalla de seleccion
-#   dash       -> True si tiene la habilidad de dash (solo jugable)
+#   dash       -> (heredado) el dash ya no depende de este flag: lo tienen
+#                 todas las formas animales y el humano no (Player.set_form)
 # ============================================================================
 ANIMALS = {
+    # --- Humanos jugables: el personaje base. No tienen dash (solo corren).
+    #     Si el jugador tiene animales, en la incursion toma la forma del
+    #     primer aliado vivo; en el lobby siempre vuelve a ser humano. ---
+    "hombre": dict(
+        nombre="Hombre", shape="human_m",
+        hp=120, speed=212, damage=30, radius=15, reach=64, cooldown=0.40,
+        ranged=False, proj_speed=0, body=(232, 190, 150), accent=(86, 118, 176),
+        desc="Humano. Corre y pelea, pero no puede usar el dash.",
+    ),
+    "mujer": dict(
+        nombre="Mujer", shape="human_f",
+        hp=116, speed=220, damage=28, radius=15, reach=62, cooldown=0.38,
+        ranged=False, proj_speed=0, body=(238, 198, 162), accent=(186, 92, 126),
+        desc="Humana. Corre y pelea, pero no puede usar el dash.",
+    ),
     # --- Perro callejero: equilibrado, el "heroe" por defecto ---
     "callejero": dict(
         nombre="Perro Callejero", shape="dog",
@@ -135,8 +151,11 @@ ANIMALS = {
     ),
 }
 
-# --- Banda inicial del jugador (animales que empiezan contigo) ---
-GANG = ["galgo", "callejero", "mastin"]
+# --- Personajes humanos con los que empieza el jugador (eleccion inicial) ---
+HUMANS = ("hombre", "mujer")
+
+# --- Banda inicial del jugador (personajes jugables) ---
+GANG = ["hombre", "mujer"]
 
 # --- Animales que pueden aparecer como enemigos en la zona "calle" ---
 STREET_POOL = ["rata", "rata", "gato", "paloma", "callejero"]
@@ -272,7 +291,7 @@ NPCS = {
     ),
     "herrero": dict(
         nombre="Herrero", body=(214, 132, 96), accent=(150, 80, 52),
-        herrero=True, texto="Acero tus poderes... si pagas bien.",
+        herrero=True, texto="Mejoro tus estadisticas... si pagas bien obvio JA JA JA.",
     ),
     "portero": dict(
         nombre="Portero", body=(120, 190, 160), accent=(70, 132, 108),
@@ -289,10 +308,10 @@ DUNGEON_NPCS = ["mercader", "viajero"]
 #   precio-> costo en monedas
 #   desc  -> descripcion
 SHOP_ITEMS = [
-    dict(key="cura",  label="Pocion",    precio=25, desc="Restaura toda la vida"),
-    dict(key="vida",  label="Vitalidad", precio=45, desc="+25 vida maxima"),
-    dict(key="danio", label="Fuerza",    precio=45, desc="+2 de dano"),
-    dict(key="vel",   label="Botas",     precio=40, desc="+18 velocidad"),
+    dict(key="cura",  label="Pocion",    precio=10, desc="Restaura toda la vida"),
+    dict(key="vida",  label="Vitalidad", precio=20, desc="+25 vida maxima"),
+    dict(key="danio", label="Fuerza",    precio=20, desc="+2 de dano"),
+    dict(key="vel",   label="Botas",     precio=20, desc="+18 velocidad"),
 ]
 
 # ============================================================================
@@ -316,8 +335,8 @@ BREED_MUTATION_MULT = 1.6      # cuanto se multiplica la mejora si muta
 #   Las mejoras se conservan entre partidas (el jugador no se recrea).
 # ============================================================================
 HERRERO_ITEMS = [
-    dict(key="hp",    label="Coraza",    base=70, step=30, amount=25, desc="+25 vida maxima"),
+    dict(key="hp",    label="Coraza",    base=20, step=30, amount=25, desc="+25 vida maxima"),
     dict(key="danio", label="Garras",    base=70, step=30, amount=4,  desc="+4 dano"),
-    dict(key="vel",   label="Reflejos",  base=60, step=25, amount=14, desc="+14 velocidad"),
-    dict(key="dash",  label="Embestida", base=90, step=35, amount=15, desc="+15 dano de dash"),
+    dict(key="vel",   label="Reflejos",  base=40, step=25, amount=14, desc="+14 velocidad"),
+    dict(key="dash",  label="Embestida", base=50, step=35, amount=15, desc="+15 dano de dash"),
 ]

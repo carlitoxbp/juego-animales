@@ -54,6 +54,9 @@ ese lado. Pero no es necesario.)
   animal tiene carpetas de direccion.
 - El icono (para el menu de seleccion y el HUD) sale de "icono\" o, si
   no hay, de assets\animales\<animal>.png.
+- Los personajes humanos (hombre / mujer) funcionan igual: crea
+  assets\animales\hombre\ y assets\animales\mujer\ con las mismas carpetas.
+  Mientras no existan, el juego dibuja un humano procedural.
 
 ------------------------------ CODIGO ------------------------------
 - assets.py    -> busca y carga estas carpetas (custom_animal_frames_dir).

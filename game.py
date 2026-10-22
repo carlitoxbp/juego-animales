@@ -14,7 +14,7 @@ import pygame
 from settings import (
     WIDTH, HEIGHT, FPS, TITLE, BG, FLOOR, FLOOR_ALT, WALL, WALL_EDGE, DOOR, DOOR_DARK,
     TEXT, TEXT_DIM, WHITE, HP_BACK, HP_RED, HP_GREEN, HP_ALLY, GOLD, WALL_T, PLAY_RECT,
-    ANIMALS, GANG, TEAM_MAX, CAPTURE_RANGE, CAPTURE_HP_FRAC,
+    ANIMALS, GANG, HUMANS, TEAM_MAX, CAPTURE_RANGE, CAPTURE_HP_FRAC,
     SHOP_ITEMS, SHOP_RANGE, COIN_MIN, COIN_MAX, BOSS_COINS,
     DASH_COOLDOWN, DASH_DAMAGE, DASH_KNOCK, DASH_REACH,
     BOSS_SHOT_COLOR, BOSS_JUMP_RADIUS,
@@ -28,8 +28,8 @@ import world as worldmod
 import ui
 import sprites
 import tiles
-from entities import (Player, Enemy, Ally, Projectile, Coin, Obstacle, clamp,
-                      breed_allies, breed_preview)
+from entities import (Player, Enemy, Ally, Projectile, Coin, Obstacle, Fighter,
+                      clamp, dir_from_vec, breed_allies, breed_preview)
 
 # --- Estados posibles del juego ---
 MENU, CHOOSE, PLAY, WIN, LOSE, PAUSE, SHOP = "menu", "choose", "play", "win", "lose", "pause", "shop"
@@ -66,6 +66,7 @@ class Game:
         self.shop_npc = None
         self.cur = None
         self.allies = []
+        self.waiting_human = None
         self.projectiles = []
         self.choose_index = 1
         self.captured = 0
@@ -113,6 +114,96 @@ class Game:
             if e.alive:
                 e.grace = ENEMY_REACT_TIME
 
+    # --- Forma actual del jugador:
+    #     LOBBY -> siempre el humano elegido.
+    #     Incursion con enemigos -> el primer aliado vivo limpia la zona y el
+    #     humano se va a esperar a la entrada (puerta mas cercana).
+    #     Sala limpia (o sin animales) -> vuelve a ser el humano.
+    #     Al cambiar de forma se conservan las mejoras compradas. ---
+    def animal_form_active(self):
+        return (self.state == PLAY and self.cur is not None
+                and not self.cur.cleared
+                and any(a.alive for a in self.allies))
+
+    def refresh_player_form(self, force_human=False):
+        p = self.player
+        lead = None
+        if not force_human and self.animal_form_active():
+            lead = next((a for a in self.allies if a.alive), None)
+        want = lead.kind if lead is not None else p.human_kind
+        was_animal = not p.is_human
+        if p.kind != want:
+            p.set_form(want)
+        if lead is not None:
+            self.spawn_waiting_human()
+        elif self.waiting_human is not None:
+            if not force_human and self.state == PLAY:
+                # El humano retoma el control donde estaba esperando
+                p.x, p.y = self.waiting_human.x, self.waiting_human.y
+                p.clamp_room()
+                self.transition_lock = 0.3   # no salir de la sala al reaparecer
+            self.waiting_human = None
+            if not force_human and was_animal:
+                self.flash_msg("Zona despejada: volves a controlar al humano")
+
+    # --- El humano espera junto a la puerta mas cercana al jugador ---
+    def nearest_door_spot(self):
+        p = self.player
+        best = None
+        best_d = None
+        for side in self.cur.neighbors:
+            dr = pygame.Rect(worldmod.door_rect(side))
+            d = math.hypot(dr.centerx - p.x, dr.centery - p.y)
+            if best_d is None or d < best_d:
+                best_d = d
+                best = (side, dr)
+        if best is None:
+            return (p.x, p.y)
+        side, dr = best
+        cx, cy = dr.center
+        # Un paso hacia adentro de la sala para no quedar sobre la pared
+        if side == "norte":
+            cy = dr.bottom + 26
+        elif side == "sur":
+            cy = dr.top - 26
+        elif side == "oeste":
+            cx = dr.right + 26
+        else:
+            cx = dr.left - 26
+        return (cx, cy)
+
+    def spawn_waiting_human(self):
+        if self.waiting_human is not None:
+            return
+        p = self.player
+        tx, ty = self.nearest_door_spot()
+        dx, dy = tx - p.x, ty - p.y
+        d = math.hypot(dx, dy) or 1.0
+        # Arranca al lado del animal (para no dibujarse encima) y camina a la puerta
+        off = min(20.0, d)
+        h = Fighter(p.human_kind, p.x + dx / d * off, p.y + dy / d * off)
+        h.walk_goal = (tx, ty)
+        h.face_dir = "abajo"
+        self.waiting_human = h
+
+    def update_waiting_human(self, dt):
+        h = self.waiting_human
+        if h is None:
+            return
+        tx, ty = h.walk_goal
+        dx, dy = tx - h.x, ty - h.y
+        d = math.hypot(dx, dy)
+        if d > 4:
+            k = min(1.0, h.speed * dt / d)
+            h.x += dx * k
+            h.y += dy * k
+            h.moving = True
+            h.face_dir = dir_from_vec(dx, dy)
+        else:
+            h.moving = False
+            h.face_dir = "abajo"
+        h.tick_timers(dt)
+
     # --- Entra al LOBBY (hub): el jugador se cura y los aliados lo siguen ---
     def enter_lobby(self):
         self.lobby = worldmod.make_lobby()
@@ -122,6 +213,7 @@ class Game:
         self.shop_npc = None
         p = self.player
         p.x, p.y = WIDTH / 2, HEIGHT / 2
+        self.refresh_player_form(force_human=True)   # en el lobby siempre humano
         p.full_heal()              # en el lobby se descansa y se cura (y revive)
         p.vx = p.vy = 0.0
         self._place_allies()
@@ -141,6 +233,7 @@ class Game:
         self.grace_enemies()
         p = self.player
         p.x, p.y = WIDTH / 2, HEIGHT / 2 - 60
+        self.refresh_player_form()   # en la incursion toma la forma de tu animal
         p.full_heal()
         self.projectiles = []
         self.shop_npc = None
@@ -200,12 +293,10 @@ class Game:
                 if e.key in (pygame.K_RETURN, pygame.K_SPACE):
                     self.state = CHOOSE
             elif self.state == CHOOSE:
-                if e.key in (pygame.K_1, pygame.K_KP1):
-                    self.new_game(GANG[0])
-                elif e.key in (pygame.K_2, pygame.K_KP2):
-                    self.new_game(GANG[1])
-                elif e.key in (pygame.K_3, pygame.K_KP3):
-                    self.new_game(GANG[2])
+                opts = {pygame.K_1: 0, pygame.K_KP1: 0,
+                        pygame.K_2: 1, pygame.K_KP2: 1}
+                if e.key in opts and opts[e.key] < len(GANG):
+                    self.new_game(GANG[opts[e.key]])
                 elif e.key == pygame.K_ESCAPE:
                     self.state = MENU
             elif self.state in (WIN, LOSE):
@@ -347,12 +438,11 @@ class Game:
                 return
             p.hp = p.max_hp
         elif key == "vida":
-            p.max_hp += 25
-            p.hp += 25
+            p.add_max_hp(25)
         elif key == "danio":
-            p.damage += 2
+            p.add_damage(2)
         elif key == "vel":
-            p.speed += 18
+            p.add_speed(18)
         self.gold -= item["precio"]
         self.set_center(f"Compraste {item['label']}!", 1.2)
 
@@ -493,26 +583,26 @@ class Game:
         key = item["key"]
         amt = item["amount"]
         if key == "hp":
-            p.max_hp += amt
-            p.hp += amt
+            p.add_max_hp(amt)
         elif key == "danio":
-            p.damage += amt
+            p.add_damage(amt)
         elif key == "vel":
-            p.speed += amt
+            p.add_speed(amt)
         elif key == "dash":
-            p.dash_damage += amt
+            p.add_dash_damage(amt)
         self.gold -= price
         self.herrero_levels[key] = self.herrero_levels.get(key, 0) + 1
         self.set_center(f"Mejoraste {item['label']} (Nv {self.herrero_levels[key]})", 1.4)
 
-    # --- Rectangulos de las 3 cartas de seleccion ---
+    # --- Rectangulos de las cartas de seleccion (una por personaje de GANG) ---
     def card_rects(self):
         cw, ch = 250, 300
         gap = 30
-        total = cw * 3 + gap * 2
+        n = len(GANG)
+        total = cw * n + gap * (n - 1)
         x0 = (WIDTH - total) // 2
         y0 = (HEIGHT - ch) // 2 + 20
-        return [pygame.Rect(x0 + i * (cw + gap), y0, cw, ch) for i in range(3)]
+        return [pygame.Rect(x0 + i * (cw + gap), y0, cw, ch) for i in range(n)]
 
     # --- Cual carta se clickeo (o None) ---
     def card_at(self, pos):
@@ -586,6 +676,8 @@ class Game:
     # --- Update de la partida: jugador, enemigos, aliados y proyectiles ---
     def update_play(self, dt):
         p = self.player
+        self.refresh_player_form()   # si muere/cambia el lider, cambia la forma
+        self.update_waiting_human(dt)
         dx, dy = self.movement()
         p.handle_input(dt, dx, dy, self.aim_pos())
         p.tick_timers(dt)
@@ -649,6 +741,8 @@ class Game:
         self.projectiles = [pr for pr in self.projectiles if not pr.dead]
 
         self.cur.refresh()
+        if self.cur.cleared:
+            self.refresh_player_form()   # zona limpia: el humano retoma el control
 
         # --- Quita los cuerpos tras un momento (ya se vio la animacion de muerte) ---
         now = pygame.time.get_ticks()
@@ -873,6 +967,7 @@ class Game:
                     a.y = p.y + math.sin(ang) * (a.radius + p.radius + 22)
                     a.clamp_room()
                 self.transition_lock = 0.3
+                self.refresh_player_form()   # sala nueva: el animal entra a limpiar
                 self.flash_msg(f"Sala  ·  Guardias: {len(self.cur.living())}")
                 if self.cur.start:
                     self.flash_msg("Zona segura")
@@ -906,6 +1001,7 @@ class Game:
         buddy = Ally(best.kind, best.x, best.y)
         self.allies.append(buddy)
         self.captured += 1
+        self.refresh_player_form()   # el primer animal capturado te transforma
         self.set_center(f"Capturaste a {ANIMALS[best.kind]['nombre']}!", 1.6)
         self.cur.refresh()
 
@@ -941,18 +1037,18 @@ class Game:
         s = self.screen
         s.fill((18, 17, 24))
         ui.text(s, self.fonts, TITLE.upper(), "title", WIDTH // 2, HEIGHT // 2 - 90, GOLD, center=True)
-        ui.text(s, self.fonts, "Explora la avenida, elige tu perro, pelea y captura animales.", "mid", WIDTH // 2, HEIGHT // 2 - 20, TEXT, center=True)
+        ui.text(s, self.fonts, "Explora la avenida, elige tu personaje, pelea y captura animales.", "mid", WIDTH // 2, HEIGHT // 2 - 20, TEXT, center=True)
         ui.text(s, self.fonts, "WASD / Flechas  mover    CLIC o ESPACIO  atacar    E  capturar    ESC  pausa", "small", WIDTH // 2, HEIGHT // 2 + 40, TEXT_DIM, center=True)
         blink = 0.5 + 0.5 * math.sin(self.time * 4)
         col = tuple(int(c * (0.5 + blink * 0.5)) for c in WHITE)
         ui.text(s, self.fonts, "Pulsa ENTER para empezar", "big", WIDTH // 2, HEIGHT // 2 + 110, col, center=True)
 
-    # --- Pantalla de eleccion: 3 cartas con los perros y sus estadisticas ---
+    # --- Pantalla de eleccion: hombre o mujer (los animales se capturan) ---
     def draw_choose(self):
         s = self.screen
         s.fill((18, 17, 24))
-        ui.text(s, self.fonts, "Te encuentras una manada de perros", "big", WIDTH // 2, 70, TEXT, center=True)
-        ui.text(s, self.fonts, "Elige al que sera tu companero de aventura", "small", WIDTH // 2, 108, TEXT_DIM, center=True)
+        ui.text(s, self.fonts, "Elige tu personaje", "big", WIDTH // 2, 70, TEXT, center=True)
+        ui.text(s, self.fonts, "Hombre o Mujer. Los animales que captures te transformaran.", "small", WIDTH // 2, 108, TEXT_DIM, center=True)
         rects = self.card_rects()
         maxstats = {k: max(ANIMALS[g][k] for g in GANG) for k in ("hp", "speed", "damage")}
         for i, (kind, rect) in enumerate(zip(GANG, rects)):
@@ -964,10 +1060,12 @@ class Game:
             img = pygame.transform.scale_by(img, 2)
             s.blit(img, img.get_rect(center=(cx, rect.y + 78)))
             ui.text(s, self.fonts, a["nombre"], "mid", cx, rect.y + 130, TEXT, center=True)
-            ui.text(s, self.fonts, f"[{i+1}]", "small", cx, rect.y + 156, GOLD, center=True)
+            ui.text(s, self.fonts, f"[{i+1}]", "small", cx, rect.y + 152, GOLD, center=True)
+            if kind in HUMANS:
+                ui.text(s, self.fonts, "Solo correr (sin dash)", "tiny", cx, rect.y + 170, TEXT_DIM, center=True)
             statx = rect.x + 24
             statw = rect.width - 48
-            yy = rect.y + 190
+            yy = rect.y + 198
             for key, label, col in (("hp", "VIDA", HP_GREEN), ("speed", "VEL", (110, 190, 240)), ("damage", "ATAQUE", HP_RED)):
                 ui.text(s, self.fonts, label, "tiny", statx, yy - 12, TEXT_DIM)
                 frac = ANIMALS[kind][key] / maxstats[key]
@@ -1079,6 +1177,11 @@ class Game:
             self.draw_fighter(s, e)
         for a in self.allies:
             self.draw_fighter(s, a)
+        if self.waiting_human is not None:
+            h = self.waiting_human
+            self.draw_fighter(s, h)
+            ui.text(s, self.fonts, "ESPERANDO", "tiny", int(h.x), int(h.y) - 40,
+                    TEXT_DIM, center=True)
         if self.player.dash_t > 0:
             self.draw_dash(s, self.player)
         self.draw_fighter(s, self.player, is_player=True)
