@@ -26,8 +26,9 @@ BRICK_D = (44, 40, 52)     # junta/mortero del ladrillo
 BRICK_L = (74, 70, 84)     # ladrillo claro
 _floor_tex = None          # cache de la textura del piso
 
-# --- Tileset (assets/mapas/TILESET.*) ---
-# La hoja trae una grilla de referencia de 20x20 celdas; se quita al recortar.
+# --- Tileset (assets/mapas/TILESET.* o roguelikeCity*) ---
+# Modo A: hoja TILESET 1024x1024 (grilla de referencia 20x20, se quita al recortar).
+# Modo B: hoja roguelikeCity (Kenney, tiles 16x16 con separacion de 1px).
 TS_GRID = 20
 TS_FLOOR_RECT = (25, 25, 492, 337)      # bloque de texturas (vereda, asfalto, ladrillo)
 TS_WALL_RECT = (255, 392, 230, 118)     # panel de ladrillo para los muros
@@ -54,6 +55,25 @@ TS_PROPS = {
 }
 # Props que NO se usan como decoracion: son sprites de obstaculos rompibles
 TS_OBSTACLE_PROPS = ("crate", "carton", "dumpster")
+
+# --- Config roguelikeCity (Kenney, 16x16, stride 17px) ---
+RC_STRIDE = 17
+RC_TILE = 16
+# (col, row) de tiles a usar
+RC_FLOOR_TILES = [(8, 1), (9, 1), (10, 1), (11, 1), (8, 2), (9, 2), (10, 2), (11, 2)]  # concreto gris
+RC_WALL_TILE = (1, 1)      # ladrillo marron
+RC_PROP_TILES = {
+    # nombre: ((col,row), escala, peso, margen) - props con alfa
+    "crate":      ((0, 18), 2.2, 0.0, 12),
+    "carton":     ((1, 18), 2.2, 0.0, 12),
+    "dumpster":   ((2, 18), 2.4, 0.0, 14),
+    "cone":       ((3, 18), 2.0, 1.0, 10),
+    "barrel":     ((4, 18), 2.0, 0.9, 10),
+    "tree":       ((0, 15), 2.4, 0.9, 18),
+    "bush":       ((1, 15), 2.0, 1.2, 12),
+    "bench":      ((2, 15), 2.2, 0.7, 14),
+    "sign":       ((3, 15), 2.0, 0.8, 10),
+}
 _ts_floor = None
 _ts_walls = None
 _ts_props = {}
@@ -67,25 +87,31 @@ def _fit(img, size):
     return pygame.transform.smoothscale(img, size)
 
 
-# --- _sheet: hoja de tiles activa (o None si no hay / no es compatible) ---
+# --- _sheet: hoja de tiles activa (o None si no hay) ---
 def _sheet():
     if not _ASSETS:
         return None
-    img = assets.tileset_image()
+    return assets.tileset_image()
+
+
+def _mode():
+    img = _sheet()
     if img is None:
         return None
-    # Las coordenadas TS_* estan calibradas para la hoja TILESET (1024x1024).
-    # Otras hojas (p.ej. roguelikeCity) no coinciden: caer al dibujo procedural.
-    if img.get_width() < 900 or img.get_height() < 900:
-        return None
-    return img
+    # Hoja TILESET calibrada (1024x1024, grilla 20x20)
+    if img.get_width() >= 900 and img.get_height() >= 900:
+        return "tileset"
+    # Kenney roguelikeCity (16x16, stride 17)
+    if img.get_width() >= 600 and img.get_height() >= 400:
+        return "roguelike"
+    return None
 
 
 # --- _clean_crop: recorta la hoja y quita la grilla de referencia (20x20)
 #     interpolando las lineas claras con los pixeles vecinos ---
 def _clean_crop(rect):
     sheet = _sheet()
-    if sheet is None:
+    if sheet is None or _mode() != "tileset":
         return None
     rect = pygame.Rect(rect).clip(sheet.get_rect())
     out = sheet.subsurface(rect).copy()
@@ -126,6 +152,17 @@ def _clean_crop(rect):
                     int(a.b + (b.b - a.b) * t),
                 ))
     return out
+
+
+def _rc_tile(col, row):
+    sheet = _sheet()
+    if sheet is None:
+        return None
+    x = col * RC_STRIDE
+    y = row * RC_STRIDE
+    if x + RC_TILE > sheet.get_width() or y + RC_TILE > sheet.get_height():
+        return None
+    return sheet.subsurface(pygame.Rect(x, y, RC_TILE, RC_TILE)).copy()
 
 
 # --- _key_quit_fondo: copia un recorte con alfa, volviendo transparente el
@@ -189,22 +226,44 @@ def _key_quit_fondo(crop):
 
 # --- _prop: imagen (escalada y con alfa) de una decoracion del tileset ---
 def _prop(name, flip=False):
-    key = (name, flip)
+    key = (name, flip, _mode())
     if key in _ts_props:
         return _ts_props[key]
     sheet = _sheet()
     if sheet is None:
         _ts_props[key] = None
         return None
-    (rx, ry, rw, rh), scale = TS_PROPS[name][0], TS_PROPS[name][1]
-    crop = _clean_crop((rx, ry, rw, rh))
-    if crop is None:
+    mode = _mode()
+    if mode == "tileset":
+        if name not in TS_PROPS:
+            _ts_props[key] = None
+            return None
+        (rx, ry, rw, rh), scale = TS_PROPS[name][0], TS_PROPS[name][1]
+        crop = _clean_crop((rx, ry, rw, rh))
+        if crop is None:
+            _ts_props[key] = None
+            return None
+        img = _key_quit_fondo(crop)
+        nw = max(1, int(round(img.get_width() * scale)))
+        nh = max(1, int(round(img.get_height() * scale)))
+        img = pygame.transform.smoothscale(img, (nw, nh))
+    elif mode == "roguelike":
+        if name not in RC_PROP_TILES:
+            _ts_props[key] = None
+            return None
+        (col, row), scale, _w, _m = RC_PROP_TILES[name]
+        tile = _rc_tile(col, row)
+        if tile is None:
+            _ts_props[key] = None
+            return None
+        # los tiles roguelike ya traen alfa
+        img = tile.copy()
+        nw = max(1, int(round(img.get_width() * scale)))
+        nh = max(1, int(round(img.get_height() * scale)))
+        img = pygame.transform.scale(img, (nw, nh))
+    else:
         _ts_props[key] = None
         return None
-    img = _key_quit_fondo(crop)
-    nw = max(1, int(round(img.get_width() * scale)))
-    nh = max(1, int(round(img.get_height() * scale)))
-    img = pygame.transform.smoothscale(img, (nw, nh))
     if flip:
         img = pygame.transform.flip(img, True, False)
     _ts_props[key] = img
@@ -239,7 +298,7 @@ def obstacle_prop(kind):
     info = OBSTACLE_PROPS.get(kind)
     if info is None or _sheet() is None:
         return None
-    key = ("obst", kind)
+    key = ("obst", kind, _mode())
     if key in _ts_props:
         return _ts_props[key]
     name, mult, tint = info
@@ -267,12 +326,33 @@ def _floor_tileset(pr):
     global _ts_floor
     if _ts_floor is not None:
         return _ts_floor
-    crop = _clean_crop(TS_FLOOR_RECT)
-    if crop is None:
-        return None
-    tex = _fit(crop, (pr.width, pr.height))
-    _ts_floor = tex
-    return tex
+    mode = _mode()
+    if mode == "tileset":
+        crop = _clean_crop(TS_FLOOR_RECT)
+        if crop is None:
+            return None
+        tex = _fit(crop, (pr.width, pr.height))
+        _ts_floor = tex
+        return tex
+    if mode == "roguelike":
+        tiles = []
+        for c, r in RC_FLOOR_TILES:
+            t = _rc_tile(c, r)
+            if t is not None:
+                tiles.append(pygame.transform.scale(t, (32, 32)))
+        if not tiles:
+            return None
+        tex = pygame.Surface((pr.width, pr.height))
+        i = 0
+        cols = 4
+        for y in range(0, pr.height, 32):
+            for x in range(0, pr.width, 32):
+                tex.blit(tiles[i % len(tiles)], (x, y))
+                i += 1
+            i += cols  # leve variacion por fila
+        _ts_floor = tex
+        return tex
+    return None
 
 
 # --- _walls_tileset: capa con los 4 muros de ladrillo + sombra interior ---
@@ -280,29 +360,38 @@ def _walls_tileset():
     global _ts_walls
     if _ts_walls is not None:
         return _ts_walls
-    crop = _clean_crop(TS_WALL_RECT)
-    if crop is None:
+    mode = _mode()
+    if mode == "tileset":
+        crop = _clean_crop(TS_WALL_RECT)
+        if crop is None:
+            return None
+        rw, rh = crop.get_size()
+        th = WALL_T
+        tw = max(1, int(round(rw * th / rh)))
+        tile = pygame.transform.smoothscale(crop, (tw, th))
+    elif mode == "roguelike":
+        t = _rc_tile(*RC_WALL_TILE)
+        if t is None:
+            return None
+        tile = pygame.transform.scale(t, (WALL_T, WALL_T))
+    else:
         return None
-    rw, rh = crop.get_size()
-    th = WALL_T
-    tw = max(1, int(round(rw * th / rh)))
-    tile = pygame.transform.smoothscale(crop, (tw, th))
     layer = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
     strips = (
-        pygame.Rect(0, 0, WIDTH, th),
-        pygame.Rect(0, HEIGHT - th, WIDTH, th),
-        pygame.Rect(0, th, th, HEIGHT - 2 * th),
-        pygame.Rect(WIDTH - th, th, th, HEIGHT - 2 * th),
+        pygame.Rect(0, 0, WIDTH, WALL_T),
+        pygame.Rect(0, HEIGHT - WALL_T, WIDTH, WALL_T),
+        pygame.Rect(0, WALL_T, WALL_T, HEIGHT - 2 * WALL_T),
+        pygame.Rect(WIDTH - WALL_T, WALL_T, WALL_T, HEIGHT - 2 * WALL_T),
     )
     for r in strips:
         layer.set_clip(r)
         _tile_fill(layer, tile, r)
     layer.set_clip(None)
     shade = (10, 9, 14, 170)
-    pygame.draw.rect(layer, shade, pygame.Rect(0, th - 6, WIDTH, 6))
-    pygame.draw.rect(layer, shade, pygame.Rect(0, HEIGHT - th, WIDTH, 6))
-    pygame.draw.rect(layer, shade, pygame.Rect(th - 6, th, 6, HEIGHT - 2 * th))
-    pygame.draw.rect(layer, shade, pygame.Rect(WIDTH - th, th, 6, HEIGHT - 2 * th))
+    pygame.draw.rect(layer, shade, pygame.Rect(0, WALL_T - 6, WIDTH, 6))
+    pygame.draw.rect(layer, shade, pygame.Rect(0, HEIGHT - WALL_T, WIDTH, 6))
+    pygame.draw.rect(layer, shade, pygame.Rect(WALL_T - 6, WALL_T, 6, HEIGHT - 2 * WALL_T))
+    pygame.draw.rect(layer, shade, pygame.Rect(WIDTH - WALL_T, WALL_T, 6, HEIGHT - 2 * WALL_T))
     pygame.draw.rect(layer, (22, 20, 28), pygame.Rect(0, 0, WIDTH, HEIGHT), width=2)
     _ts_walls = layer
     return layer
@@ -477,7 +566,14 @@ DECOR_CACHE = {}   # cache de decoracion por sala
 # Elige entre 4 y 7 props al azar (con pesos), evitando el centro (spawn),
 # las puertas, los NPCs y los obstaculos ya ubicados en la sala.
 def _ts_room_decor(room, rng, pr):
-    pool = [n for n in TS_PROPS if n not in TS_OBSTACLE_PROPS]
+    mode = _mode()
+    if mode == "tileset":
+        source = TS_PROPS
+    elif mode == "roguelike":
+        source = RC_PROP_TILES
+    else:
+        return []
+    pool = [n for n in source if n not in TS_OBSTACLE_PROPS]
     pads = [pygame.Rect(WIDTH // 2 - 100, HEIGHT // 2 - 100, 200, 200)]
     for side in getattr(room, "neighbors", {}):
         if side == "norte":
@@ -498,14 +594,14 @@ def _ts_room_decor(room, rng, pr):
     for _ in range(target * 4):
         if len(items) >= target or not pool:
             break
-        weights = [TS_PROPS[n][2] for n in pool]
+        weights = [source[n][2] for n in pool]
         name = rng.choices(pool, weights)[0]
         img = _prop(name)
         if img is None:
             pool.remove(name)
             continue
         w, h = img.get_size()
-        margin = TS_PROPS[name][3]
+        margin = source[name][3]
         x = rng.randint(pr.left + w // 2 + 8, max(pr.left + w // 2 + 8, pr.right - w // 2 - 8))
         y = rng.randint(pr.top + h + 8, max(pr.top + h + 8, pr.bottom - 8))
         rect = pygame.Rect(0, 0, w + margin * 2, h + margin)
