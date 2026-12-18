@@ -22,6 +22,7 @@ from settings import (
     TRAP_RADIUS, TRAP_DAMAGE, POISON_TIME, POISON_TICK, POISON_DAMAGE,
     BOSS_DR_PER_ALLY, BOSS_DR_MAX,
     ENEMY_REACT_TIME,
+    DOOR_PEEK_DIST,
 )
 import art
 import world as worldmod
@@ -66,14 +67,17 @@ class Game:
         self.shop_npc = None
         self.cur = None
         self.allies = []
+        self.active_ally = 0        # indice del animal que usa el jugador
         self.waiting_human = None
+        self._peek_bg = {}          # cache de fondos para la vista previa de puertas
         self.projectiles = []
         self.choose_index = 1
         self.captured = 0
         # --- HUB / lobby ---
         self.lobby = None
         self.breed_sel = []        # aliados elegidos como padres en el Criadero
-        self.herrero_levels = {}   # nivel de cada mejora comprada al Herrero
+        self.herrero_levels = {}   # nivel de cada mejora del HUMANO en el Herrero
+        self.picker = None         # selector de objetivo para curar/mejorar
         self.shop_from = None      # estado al que volver al cerrar la tienda
         self.center_msg = ""
         self.center_msg_t = 0.0
@@ -91,11 +95,13 @@ class Game:
             self.seed = seed
         self.player = Player(kind, WIDTH / 2, HEIGHT / 2)
         self.allies = []
+        self.active_ally = 0
         self.projectiles = []
         self.captured = 0
-        self.gold = 0
+        self.gold = 100
         self.herrero_levels = {}
         self.breed_sel = []
+        self.picker = None
         self.enter_lobby()
 
     # --- Coloca a los aliados en circulo alrededor del jugador ---
@@ -125,26 +131,76 @@ class Game:
                 and not self.cur.cleared
                 and any(a.alive for a in self.allies))
 
+    # --- Animal activo: el elegido con C / rueda (si sigue vivo) ---
+    def active_animal(self):
+        if not self.allies:
+            return None
+        if (self.active_ally < 0 or self.active_ally >= len(self.allies)
+                or not self.allies[self.active_ally].alive):
+            self.active_ally = next(
+                (i for i, a in enumerate(self.allies) if a.alive), 0)
+        a = self.allies[self.active_ally]
+        return a if a.alive else None
+
+    # --- Candidatos para curar/mejorar: el humano + cada animal vivo ---
+    def upgrade_targets(self):
+        p = self.player
+        out = [(None, p.human_kind)]
+        out.extend((a, a.kind) for a in self.allies if a.alive)
+        return out
+
+    def target_levels(self, ally):
+        # Niveles del Herrero: el humano los guarda en el juego y cada animal
+        # en su propia instancia (Ally.herreria).
+        return ally.herreria if ally is not None else self.herrero_levels
+
+    # --- Cambia de animal activo entre los aliados vivos (rueda / tecla C) ---
+    def cycle_active_animal(self, step):
+        alive = [i for i, a in enumerate(self.allies) if a.alive]
+        if not alive:
+            self.flash_msg("No tenes animales vivos" if self.allies
+                           else "No tenes animales capturados")
+            return
+        cur = self.active_animal()
+        if cur is not None:
+            pos = (alive.index(self.active_ally) + step) % len(alive)
+        else:
+            pos = 0
+        self.active_ally = alive[pos]
+        a = self.allies[self.active_ally]
+        self.refresh_player_form()
+        self.set_center(f"Animal activo: {a.nombre} ({pos + 1}/{len(alive)})", 0.9)
+
     def refresh_player_form(self, force_human=False):
         p = self.player
         lead = None
         if not force_human and self.animal_form_active():
-            lead = next((a for a in self.allies if a.alive), None)
-        want = lead.kind if lead is not None else p.human_kind
-        was_animal = not p.is_human
-        if p.kind != want:
-            p.set_form(want)
+            lead = self.active_animal()
+        was_animal = p.animal_form is not None
+        old_animal = p.animal_form
         if lead is not None:
+            p.sync_animal_form(lead)
+            if old_animal is not None and old_animal is not lead and not old_animal.alive:
+                self.set_center(
+                    f"{old_animal.nombre} cayo. Ahora: {lead.nombre}", 1.5)
             self.spawn_waiting_human()
+        elif was_animal:
+            # El humano retoma el control conservando SU propia vida/mejoras
+            p.set_human_form()
+            if self.waiting_human is not None:
+                if not force_human and self.state == PLAY:
+                    # Reaparece donde estaba esperando
+                    p.x, p.y = self.waiting_human.x, self.waiting_human.y
+                    p.clamp_room()
+                    self.transition_lock = 0.3   # no salir de la sala al reaparecer
+                self.waiting_human = None
+                if not force_human:
+                    if self.cur is not None and self.cur.cleared:
+                        self.flash_msg("Zona despejada: Parece seguro seguir")
+                    else:
+                        self.flash_msg("No te quedan animales: Oh no tendre que darle palazos XDD")
         elif self.waiting_human is not None:
-            if not force_human and self.state == PLAY:
-                # El humano retoma el control donde estaba esperando
-                p.x, p.y = self.waiting_human.x, self.waiting_human.y
-                p.clamp_room()
-                self.transition_lock = 0.3   # no salir de la sala al reaparecer
             self.waiting_human = None
-            if not force_human and was_animal:
-                self.flash_msg("Zona despejada: volves a controlar al humano")
 
     # --- El humano espera junto a la puerta mas cercana al jugador ---
     def nearest_door_spot(self):
@@ -214,12 +270,12 @@ class Game:
         p = self.player
         p.x, p.y = WIDTH / 2, HEIGHT / 2
         self.refresh_player_form(force_human=True)   # en el lobby siempre humano
-        p.full_heal()              # en el lobby se descansa y se cura (y revive)
+        p.full_heal()                 # el humano descansa; los animales NO se curan
         p.vx = p.vy = 0.0
         self._place_allies()
         self.transition_lock = 0.3
         self.state = LOBBY
-        self.flash_msg("Hablá con el Portero para entrar al modo aventura")
+        self.flash_msg("Hablá con el Portero para iniciar la aventura")
 
     # --- Entra al MODO AVENTURA (dungeon): genera el mundo y baja al jugador ---
     #     Si se pasa "seed" (o se fijo en el constructor, para tests) se respeta.
@@ -234,7 +290,7 @@ class Game:
         p = self.player
         p.x, p.y = WIDTH / 2, HEIGHT / 2 - 60
         self.refresh_player_form()   # en la incursion toma la forma de tu animal
-        p.full_heal()
+        p.full_heal()                # solo se cura el humano; los animales conservan su vida
         self.projectiles = []
         self.shop_npc = None
         self._place_allies()
@@ -309,6 +365,8 @@ class Game:
                     self.reset()
                 elif e.key in (pygame.K_LSHIFT, pygame.K_RSHIFT, pygame.K_q):
                     self.try_dash()
+                elif e.key == pygame.K_c:
+                    self.cycle_active_animal(1)
             elif self.state == CRIADERO:
                 if e.key == pygame.K_ESCAPE:
                     self.state = LOBBY
@@ -336,7 +394,22 @@ class Game:
                 elif e.key in (pygame.K_0, pygame.K_KP0):
                     self.criadero_toggle(9)
             elif self.state == HERRERIA:
-                if e.key == pygame.K_ESCAPE:
+                if self.picker is not None:
+                    if e.key == pygame.K_ESCAPE:
+                        self.picker = None
+                    else:
+                        pick = {pygame.K_1: 0, pygame.K_KP1: 0,
+                                pygame.K_2: 1, pygame.K_KP2: 1,
+                                pygame.K_3: 2, pygame.K_KP3: 2,
+                                pygame.K_4: 3, pygame.K_KP4: 3,
+                                pygame.K_5: 4, pygame.K_KP5: 4,
+                                pygame.K_6: 5, pygame.K_KP6: 5,
+                                pygame.K_7: 6, pygame.K_KP7: 6,
+                                pygame.K_8: 7, pygame.K_KP8: 7,
+                                pygame.K_9: 8, pygame.K_KP9: 8}.get(e.key)
+                        if pick is not None:
+                            self.picker_pick(pick)
+                elif e.key == pygame.K_ESCAPE:
                     self.state = LOBBY
                 elif e.key in (pygame.K_1, pygame.K_KP1):
                     self.buy_herreria(0)
@@ -351,6 +424,8 @@ class Game:
                     self.try_capture()
                 elif e.key in (pygame.K_LSHIFT, pygame.K_RSHIFT, pygame.K_q):
                     self.try_dash()
+                elif e.key == pygame.K_c:
+                    self.cycle_active_animal(1)
                 elif e.key == pygame.K_ESCAPE:
                     self.state = PAUSE
             elif self.state == PAUSE:
@@ -365,7 +440,22 @@ class Game:
                 elif e.key == pygame.K_m:
                     self.reset()
             elif self.state == SHOP:
-                if e.key == pygame.K_ESCAPE:
+                if self.picker is not None:
+                    if e.key == pygame.K_ESCAPE:
+                        self.picker = None
+                    else:
+                        pick = {pygame.K_1: 0, pygame.K_KP1: 0,
+                                pygame.K_2: 1, pygame.K_KP2: 1,
+                                pygame.K_3: 2, pygame.K_KP3: 2,
+                                pygame.K_4: 3, pygame.K_KP4: 3,
+                                pygame.K_5: 4, pygame.K_KP5: 4,
+                                pygame.K_6: 5, pygame.K_KP6: 5,
+                                pygame.K_7: 6, pygame.K_KP7: 6,
+                                pygame.K_8: 7, pygame.K_KP8: 7,
+                                pygame.K_9: 8, pygame.K_KP9: 8}.get(e.key)
+                        if pick is not None:
+                            self.picker_pick(pick)
+                elif e.key == pygame.K_ESCAPE:
                     self.state = self.shop_from or PLAY
                 elif e.key in (pygame.K_1, pygame.K_KP1):
                     self.buy(0)
@@ -376,6 +466,10 @@ class Game:
                 elif e.key in (pygame.K_4, pygame.K_KP4):
                     self.buy(3)
 
+        if e.type == pygame.MOUSEWHEEL:
+            if self.state in (PLAY, LOBBY) and e.y != 0:
+                self.cycle_active_animal(-1 if e.y > 0 else 1)
+
         if e.type == pygame.MOUSEBUTTONDOWN:
             if e.button == 1:
                 if self.state == CHOOSE:
@@ -385,15 +479,25 @@ class Game:
                 elif self.state in (PLAY, LOBBY):
                     self.click_npc(e.pos)
                 elif self.state == SHOP:
-                    idx = self.shop_item_at(e.pos)
-                    if idx is not None:
-                        self.buy(idx)
+                    if self.picker is not None:
+                        idx = self.picker_at(e.pos)
+                        if idx is not None:
+                            self.picker_pick(idx)
+                    else:
+                        idx = self.shop_item_at(e.pos)
+                        if idx is not None:
+                            self.buy(idx)
                 elif self.state == CRIADERO:
                     self.criadero_click(e.pos)
                 elif self.state == HERRERIA:
-                    idx = self.herreria_item_at(e.pos)
-                    if idx is not None:
-                        self.buy_herreria(idx)
+                    if self.picker is not None:
+                        idx = self.picker_at(e.pos)
+                        if idx is not None:
+                            self.picker_pick(idx)
+                    else:
+                        idx = self.herreria_item_at(e.pos)
+                        if idx is not None:
+                            self.buy_herreria(idx)
             elif e.button == 3 and self.state == CRIADERO:
                 self.criadero_release(e.pos)
 
@@ -422,29 +526,129 @@ class Game:
                     self.set_center(n.data.get("texto", "..."), 2.4)
                 return
 
+    # --- Abre el selector de objetivo (humano o un animal concreto) ---
+    def open_picker(self, mode, idx):
+        targets = self.upgrade_targets()
+        self.picker = {"mode": mode, "item": idx, "targets": targets, "sel": 0}
+        if len(targets) <= 1:
+            self.picker_pick(0)
+            self.picker = None
+
+    def picker_rects(self):
+        pk = self.picker
+        if pk is None:
+            return None, []
+        n = len(pk["targets"])
+        cols = 2 if n > 6 else 1
+        rows = (n + cols - 1) // cols
+        w = 760 if cols == 2 else 480
+        h = 54 * rows + 132
+        panel = pygame.Rect(0, 0, w, h)
+        panel.center = (WIDTH // 2, HEIGHT // 2)
+        gap = 12
+        colw = (w - 48 - gap * (cols - 1)) // cols
+        rects = []
+        for i in range(n):
+            col = i // rows
+            row = i % rows
+            rects.append(pygame.Rect(panel.x + 24 + col * (colw + gap),
+                                     panel.y + 96 + row * 54, colw, 46))
+        return panel, rects
+
+    def picker_at(self, pos):
+        _, rects = self.picker_rects()
+        for i, r in enumerate(rects):
+            if r.collidepoint(pos):
+                return i
+        return None
+
+    def picker_pick(self, pos):
+        pk = self.picker
+        if pk is None:
+            return
+        targets = pk["targets"]
+        if pos < 0 or pos >= len(targets):
+            return
+        ally, kind = targets[pos]
+        if pk["mode"] == "shop":
+            item = SHOP_ITEMS[pk["item"]]
+            price = item["precio"]
+        else:
+            item = HERRERO_ITEMS[pk["item"]]
+            price = self.herrero_price(pk["item"], ally)
+        if self.gold < price:
+            self.flash_msg("No te alcanza el oro")
+            return
+        if not self.apply_purchase(pk["mode"], item, ally, kind):
+            return
+        self.gold -= price
+        if pk["mode"] == "herreria":
+            levels = self.target_levels(ally)
+            key = item["key"]
+            levels[key] = levels.get(key, 0) + 1
+            self.set_center(
+                f"{ANIMALS[kind]['nombre']}: {item['label']} "
+                f"(Nv {levels[key]})", 1.4)
+        else:
+            self.set_center(
+                f"Compraste {item['label']} para {ANIMALS[kind]['nombre']}!", 1.2)
+        self.picker = None
+        self.refresh_player_form()
+
+    def apply_purchase(self, mode, item, ally, kind):
+        key = item["key"]
+        p = self.player
+        # --- Humano: mejora su propia forma (vida/mejoras en Player) ---
+        if ally is None:
+            if key == "cura":
+                st = p.form(kind)
+                maxhp = float(ANIMALS[kind]["hp"]) + st["bonus_hp"]
+                if st["hp"] >= maxhp:
+                    self.flash_msg(f"{ANIMALS[kind]['nombre']} ya tiene la vida al maximo")
+                    return False
+                st["hp"] = maxhp
+                if p.is_human:
+                    p.hp = p.max_hp
+                return True
+            if key in ("vida", "hp"):
+                p.add_max_hp(25 if mode == "shop" else item["amount"], kind)
+                return True
+            if key == "danio":
+                p.add_damage(2 if mode == "shop" else item["amount"], kind)
+                return True
+            if key == "vel":
+                p.add_speed(18 if mode == "shop" else item["amount"], kind)
+                return True
+            if key == "dash":
+                p.add_dash_damage(item["amount"], kind)
+                return True
+            return False
+        # --- Animal: se modifica SU instancia (Ally) ---
+        if key == "cura":
+            if ally.hp >= ally.max_hp:
+                self.flash_msg(f"{ANIMALS[ally.kind]['nombre']} ya tiene la vida al maximo")
+                return False
+            ally.hp = ally.max_hp
+            return True
+        if key in ("vida", "hp"):
+            ally.add_max_hp(25 if mode == "shop" else item["amount"])
+            return True
+        if key == "danio":
+            ally.add_damage(2 if mode == "shop" else item["amount"])
+            return True
+        if key == "vel":
+            ally.add_speed(18 if mode == "shop" else item["amount"])
+            return True
+        if key == "dash":
+            ally.add_dash_damage(item["amount"])
+            return True
+        return False
+
     # --- Compra un item de la tienda (por indice) ---
     def buy(self, idx):
         if idx < 0 or idx >= len(SHOP_ITEMS):
             return
-        item = SHOP_ITEMS[idx]
-        if self.gold < item["precio"]:
-            self.flash_msg("No te alcanza el oro")
-            return
-        p = self.player
-        key = item["key"]
-        if key == "cura":
-            if p.hp >= p.max_hp:
-                self.flash_msg("Ya tenes la vida al maximo")
-                return
-            p.hp = p.max_hp
-        elif key == "vida":
-            p.add_max_hp(25)
-        elif key == "danio":
-            p.add_damage(2)
-        elif key == "vel":
-            p.add_speed(18)
-        self.gold -= item["precio"]
-        self.set_center(f"Compraste {item['label']}!", 1.2)
+        self.open_picker("shop", idx)
 
     # --- Rectangulos de los items de la tienda ---
     def shop_rects(self):
@@ -554,9 +758,9 @@ class Game:
     # ========================================================================
     # HERRERIA (poderes): mejoras permanentes del jugador, coste creciente.
     # ========================================================================
-    def herrero_price(self, idx):
+    def herrero_price(self, idx, ally=None):
         item = HERRERO_ITEMS[idx]
-        level = self.herrero_levels.get(item["key"], 0)
+        level = self.target_levels(ally).get(item["key"], 0)
         return item["base"] + item["step"] * level
 
     def herrero_rects(self):
@@ -574,25 +778,7 @@ class Game:
     def buy_herreria(self, idx):
         if idx < 0 or idx >= len(HERRERO_ITEMS):
             return
-        price = self.herrero_price(idx)
-        if self.gold < price:
-            self.flash_msg("No te alcanza el oro")
-            return
-        item = HERRERO_ITEMS[idx]
-        p = self.player
-        key = item["key"]
-        amt = item["amount"]
-        if key == "hp":
-            p.add_max_hp(amt)
-        elif key == "danio":
-            p.add_damage(amt)
-        elif key == "vel":
-            p.add_speed(amt)
-        elif key == "dash":
-            p.add_dash_damage(amt)
-        self.gold -= price
-        self.herrero_levels[key] = self.herrero_levels.get(key, 0) + 1
-        self.set_center(f"Mejoraste {item['label']} (Nv {self.herrero_levels[key]})", 1.4)
+        self.open_picker("herreria", idx)
 
     # --- Rectangulos de las cartas de seleccion (una por personaje de GANG) ---
     def card_rects(self):
@@ -744,6 +930,13 @@ class Game:
         if self.cur.cleared:
             self.refresh_player_form()   # zona limpia: el humano retoma el control
 
+        # --- La sala vecina se genera al asomarse, para verla antes de cruzar ---
+        if self.cur.cleared and self.rooms:
+            side = self.peek_door()
+            nb = self.cur.neighbors.get(side) if side else None
+            if nb in self.rooms:
+                self.rooms[nb].spawn()
+
         # --- Quita los cuerpos tras un momento (ya se vio la animacion de muerte) ---
         now = pygame.time.get_ticks()
         # Al morir, los enemigos sueltan monedas (una sola vez)
@@ -775,6 +968,15 @@ class Game:
         self.allies = [a for a in self.allies
                        if a.alive or (a.death_ticks and now - a.death_ticks < 900)]
 
+        # --- Vida compartida con el animal que controlamos (su cuerpo tambien
+        #     puede recibir dano) ---
+        if p.animal_form is not None:
+            p.hp = max(0.0, min(p.max_hp, p.animal_form.hp))
+        if p.hp <= 0:
+            self.handle_player_down()
+            if self.state == LOSE:
+                return
+
         if not self.cur.cleared and not self.cur.start:
             pass
         self.check_transition()
@@ -782,8 +984,48 @@ class Game:
         if self.cur.boss and self.cur.spawned and self.cur.cleared:
             self.state = WIN
             return
-        if p.hp <= 0:
+
+    # --- El jugador cayo: si era un animal, pasamos al siguiente; si no,
+    #     al humano. Solo se pierde cuando cae el humano. ---
+    def handle_player_down(self):
+        p = self.player
+        ally = p.animal_form
+        if ally is None:
             self.state = LOSE
+            return
+        # El animal que controlabamos muere de verdad: se consume y se quita
+        ally.hp = 0.0
+        ally.dead = True
+        if ally.death_ticks is None:
+            ally.death_ticks = pygame.time.get_ticks()
+        p.animal_form = None
+        p.dead = False
+        p.death_ticks = None
+        alive = [i for i, a in enumerate(self.allies) if a.alive]
+        if alive:
+            # Pasa al siguiente animal vivo (el que sigue al que cayo)
+            try:
+                cur = self.allies.index(ally)
+            except ValueError:
+                cur = -1
+            nxt = next((i for i in alive if i > cur), alive[0])
+            self.active_ally = nxt
+            self.set_center(
+                f"{ANIMALS[ally.kind]['nombre']} cayo. Ahora: {self.allies[nxt].nombre}",
+                1.5)
+            self.refresh_player_form()
+        else:
+            # No quedan animales: el humano toma el control donde esperaba
+            p.set_human_form()
+            if self.waiting_human is not None:
+                p.x, p.y = self.waiting_human.x, self.waiting_human.y
+                p.clamp_room()
+                self.transition_lock = 0.3
+            p.invuln = max(p.invuln, 1.2)
+            self.waiting_human = None
+            self.set_center("No te quedan animales. Controlas al humano.", 1.6)
+            if p.hp <= 0:
+                self.state = LOSE
 
     # --- Evita que los cuerpos se superpongan (empuje mutuo) ---
     def separate_all(self):
@@ -1018,17 +1260,19 @@ class Game:
         elif self.state in (PLAY, WIN, LOSE, PAUSE, SHOP, CRIADERO, HERRERIA):
             self.draw_play()
             if self.state == WIN:
-                self.draw_over("VICTORIA", "Venciste al jefe. Volve al lobby a criar y mejorar.", GOLD)
+                self.draw_over("VICTORIA", "Venciste al jefe. Vuelve al lobby a criar y mejorar.", GOLD)
             elif self.state == LOSE:
-                self.draw_over("DERROTA", "Tu animal cayo. Volve al lobby e intenta de nuevo.", HP_RED)
+                self.draw_over("DERROTA", "Perdiste contra los animales... Vuelve al lobby e intenta de nuevo.", HP_RED)
             elif self.state == PAUSE:
                 self.draw_pause()
             elif self.state == SHOP:
                 self.draw_shop()
+                self.draw_picker()
             elif self.state == CRIADERO:
                 self.draw_criadero()
             elif self.state == HERRERIA:
                 self.draw_herreria()
+                self.draw_picker()
         if not self.headless:
             pygame.display.flip()
 
@@ -1038,7 +1282,7 @@ class Game:
         s.fill((18, 17, 24))
         ui.text(s, self.fonts, TITLE.upper(), "title", WIDTH // 2, HEIGHT // 2 - 90, GOLD, center=True)
         ui.text(s, self.fonts, "Explora la avenida, elige tu personaje, pelea y captura animales.", "mid", WIDTH // 2, HEIGHT // 2 - 20, TEXT, center=True)
-        ui.text(s, self.fonts, "WASD / Flechas  mover    CLIC o ESPACIO  atacar    E  capturar    ESC  pausa", "small", WIDTH // 2, HEIGHT // 2 + 40, TEXT_DIM, center=True)
+        ui.text(s, self.fonts, "WASD / Flechas  mover    CLIC o ESPACIO  atacar    E  capturar    C / rueda  cambiar animal    ESC  pausa", "small", WIDTH // 2, HEIGHT // 2 + 40, TEXT_DIM, center=True)
         blink = 0.5 + 0.5 * math.sin(self.time * 4)
         col = tuple(int(c * (0.5 + blink * 0.5)) for c in WHITE)
         ui.text(s, self.fonts, "Pulsa ENTER para empezar", "big", WIDTH // 2, HEIGHT // 2 + 110, col, center=True)
@@ -1048,7 +1292,7 @@ class Game:
         s = self.screen
         s.fill((18, 17, 24))
         ui.text(s, self.fonts, "Elige tu personaje", "big", WIDTH // 2, 70, TEXT, center=True)
-        ui.text(s, self.fonts, "Hombre o Mujer. Los animales que captures te transformaran.", "small", WIDTH // 2, 108, TEXT_DIM, center=True)
+        ui.text(s, self.fonts, "Hombre o Mujer. Los animales que captures te seguiran.", "small", WIDTH // 2, 108, TEXT_DIM, center=True)
         rects = self.card_rects()
         maxstats = {k: max(ANIMALS[g][k] for g in GANG) for k in ("hp", "speed", "damage")}
         for i, (kind, rect) in enumerate(zip(GANG, rects)):
@@ -1062,7 +1306,7 @@ class Game:
             ui.text(s, self.fonts, a["nombre"], "mid", cx, rect.y + 130, TEXT, center=True)
             ui.text(s, self.fonts, f"[{i+1}]", "small", cx, rect.y + 152, GOLD, center=True)
             if kind in HUMANS:
-                ui.text(s, self.fonts, "Solo correr (sin dash)", "tiny", cx, rect.y + 170, TEXT_DIM, center=True)
+                ui.text(s, self.fonts, "Solo correr y defiendete si es necesario", "tiny", cx, rect.y + 170, TEXT_DIM, center=True)
             statx = rect.x + 24
             statw = rect.width - 48
             yy = rect.y + 198
@@ -1086,6 +1330,79 @@ class Game:
         self.draw_room(layer)
         s.blit(layer, shake)
         self.draw_hud()
+
+        # --- Vista previa de la sala vecina al acercarse a una puerta abierta ---
+        if self.state == PLAY and self.cur is not None and self.cur.cleared:
+            side = self.peek_door()
+            nb = self.cur.neighbors.get(side) if side else None
+            room = self.rooms.get(nb)
+            if room is not None:
+                self.draw_peek(s, side, room)
+
+    # --- Vista previa: puerta abierta mas cercana al jugador (o None) ---
+    def peek_door(self):
+        p = self.player
+        best = None
+        best_d = DOOR_PEEK_DIST
+        for side in self.cur.neighbors:
+            dr = pygame.Rect(worldmod.door_rect(side))
+            d = math.hypot(p.x - dr.centerx, p.y - dr.centery)
+            if d <= best_d:
+                best_d = d
+                best = side
+        return best
+
+    # --- Fondo estatico de una sala (se cachea para no redibujarlo cada frame) ---
+    def peek_background(self, room):
+        key = (room.gx, room.gy)
+        bg = self._peek_bg.get(key)
+        if bg is None:
+            bg = pygame.Surface((WIDTH, HEIGHT))
+            bg.fill(WALL)
+            tiles.draw_floor(bg)
+            tiles.draw_decor(bg, room)
+            tiles.draw_walls(bg)
+            self._peek_bg[key] = bg
+        return bg
+
+    # --- Panel de vista previa, al lado de la puerta (sin tapar el paso) ---
+    def peek_panel_rect(self, side):
+        w, h = 232, 180
+        if side == "norte":
+            return pygame.Rect(WIDTH // 2 + 110, 16, w, h)
+        if side == "sur":
+            return pygame.Rect(WIDTH // 2 + 110, HEIGHT - 60 - h, w, h)
+        if side == "oeste":
+            return pygame.Rect(16, HEIGHT // 2 + 110, w, h)
+        return pygame.Rect(WIDTH - 16 - w, HEIGHT // 2 + 110, w, h)
+
+    # --- Mini vista de la sala vecina antes de cruzar la puerta ---
+    def draw_peek(self, s, side, room):
+        surf = self.peek_background(room).copy()
+        for o in room.obstacles:
+            o.draw(surf)
+        vivos = [e for e in room.enemies if e.alive]
+        for e in vivos:
+            self.draw_fighter(surf, e)
+
+        rect = self.peek_panel_rect(side)
+        ui.panel(s, rect, fill=(22, 20, 28), border=GOLD, radius=10)
+        ui.text(s, self.fonts, "VISTA PREVIA", "tiny", rect.x + 12, rect.y + 7, GOLD)
+
+        ih = rect.h - 56
+        iw = int(ih * WIDTH / HEIGHT)
+        img = pygame.transform.smoothscale(surf, (iw, ih))
+        img_rect = img.get_rect(center=(rect.centerx, rect.y + 24 + ih // 2))
+        s.blit(img, img_rect)
+        pygame.draw.rect(s, (72, 68, 86), img_rect, width=2, border_radius=4)
+
+        if any(getattr(e, "boss", False) for e in vivos):
+            info, col = "JEFE", HP_RED
+        elif vivos:
+            info, col = f"{len(vivos)} enemigos", GOLD
+        else:
+            info, col = "sin enemigos", TEXT_DIM
+        ui.text(s, self.fonts, info, "tiny", rect.centerx, rect.bottom - 18, col, center=True)
 
     # --- Dibuja la sala: piso, adornos, muros, puertas, proyectiles, entidades ---
     def draw_room(self, s):
@@ -1155,7 +1472,7 @@ class Game:
             elif n.criador:
                 ui.text(s, self.fonts, "CRIADERO [clic]", "tiny", x, head_cy - head_r - 14, GOLD, center=True)
             elif n.herrero:
-                ui.text(s, self.fonts, "HERRERIA [clic]", "tiny", x, head_cy - head_r - 14, GOLD, center=True)
+                ui.text(s, self.fonts, "Veterinario [clic]", "tiny", x, head_cy - head_r - 14, GOLD, center=True)
             elif n.portero:
                 ui.text(s, self.fonts, "MODO AVENTURA [clic]", "tiny", x, head_cy - head_r - 14, GOLD, center=True)
             else:
@@ -1340,7 +1657,7 @@ class Game:
     def draw_hud(self):
         s = self.screen
         f = self.player
-        panel = pygame.Rect(16, 16, 300, 96)
+        panel = pygame.Rect(16, 16, 344, 112)
         ui.panel(s, panel, fill=(20, 19, 26), border=(70, 66, 84), radius=10)
         icon = sprites.get_icon(f.kind)
         s.blit(icon, icon.get_rect(center=(panel.x + 34, panel.y + 37)))
@@ -1350,6 +1667,19 @@ class Game:
         pygame.draw.rect(s, HP_RED, pygame.Rect(bar.x, bar.y, int(bar.width * f.hp / f.max_hp), bar.height), border_radius=5)
         ui.text(s, self.fonts, f"{int(f.hp)}/{int(f.max_hp)}", "tiny", bar.x + 6, bar.y - 2, WHITE)
         ui.text(s, self.fonts, f"Equipo {len(self.allies)}/{TEAM_MAX}   Capturados {self.captured}   Oro {self.gold}", "tiny", panel.x + 64, panel.y + 46, TEXT_DIM)
+
+        # Animal activo (se cambia con C o la rueda del raton)
+        if self.allies:
+            active = self.active_animal()
+            if active is not None:
+                alive = [a for a in self.allies if a.alive]
+                pos = alive.index(active) + 1 if active in alive else 0
+                label = f"Activo: {active.nombre} ({pos}/{len(alive)})"
+                if self.state == LOBBY:
+                    label += f"   HP {int(active.hp)}/{int(active.max_hp)}"
+                else:
+                    label += "   [C / rueda]"
+                ui.text(s, self.fonts, label, "tiny", panel.x + 64, panel.y + 86, TEXT_DIM)
 
         # Barra del dash (solo si el animal tiene la habilidad)
         if getattr(f, "dash_enabled", False):
@@ -1411,8 +1741,11 @@ class Game:
         y = panel.y
         ui.text(s, self.fonts, "TIENDA", "title", cx, y + 40, GOLD, center=True)
         if self.shop_npc:
-            ui.text(s, self.fonts, f"{self.shop_npc.nombre}:", "small", cx, y + 84, TEXT_DIM, center=True)
-        ui.text(s, self.fonts, "Compra para fortalecer a tu animal", "small", cx, y + 112, TEXT, center=True)
+            ui.text(s, self.fonts, f"{self.shop_npc.nombre}: elegí a quién fortalecer al comprar",
+                    "small", cx, y + 84, TEXT_DIM, center=True)
+        else:
+            ui.text(s, self.fonts, "Elegí a quién curar/mejorar al comprar",
+                    "small", cx, y + 84, TEXT, center=True)
         for i, item in enumerate(SHOP_ITEMS):
             r = self.shop_rects()[i]
             hover = r.collidepoint(pygame.mouse.get_pos()) if not self.headless else False
@@ -1420,8 +1753,8 @@ class Game:
             ui.text(s, self.fonts, f"[{i+1}] {item['label']}", "small", r.x + 16, r.y + 16, TEXT)
             ui.text(s, self.fonts, item["desc"], "tiny", r.x + 16, r.y + 38, TEXT_DIM)
             ui.text(s, self.fonts, f"{item['precio']} Oro", "small", r.right - 16, r.y + 20, GOLD, center_y=True, center=False, align_right=True)
-        ui.text(s, self.fonts, f"Oro: {self.gold}", "small", cx, y + 390 - 60, GOLD, center=True)
-        ui.text(s, self.fonts, "1-4 o CLIC para comprar  |  ESC para volver", "tiny", cx, y + 390 - 20, TEXT_DIM, center=True)
+        ui.text(s, self.fonts, f"Oro: {self.gold}", "small", cx, panel.bottom - 56, GOLD, center=True)
+        ui.text(s, self.fonts, "CLIC para comprar  |  ESC para volver", "tiny", cx, panel.bottom - 20, TEXT_DIM, center=True)
 
     # --- Texto de ayuda del LOBBY (hub) ---
     def draw_lobby(self):
@@ -1429,10 +1762,10 @@ class Game:
         cx = WIDTH // 2
         ui.text(s, self.fonts, "LOBBY", "mid", cx, HEIGHT - 132, GOLD, center=True)
         ui.text(s, self.fonts,
-                "PORTERO: modo aventura  ·  CRIADERO: criar  ·  HERRERIA: mejorar poderes  ·  MERCADER: comprar",
+                "PORTERO: modo aventura  ·  CRIADERO: criar  ·  VETERINARIO: Mejora tus animales  ·  MERCADER: comprar",
                 "small", cx, HEIGHT - 104, TEXT, center=True)
         ui.text(s, self.fonts,
-                "WASD / Flechas mover   ·   CLIC sobre un NPC para hablar   ·   ESC salir al menú",
+                "WASD / Flechas mover   ·   CLIC sobre un NPC para hablar   ·   C / rueda cambiar animal   ·   ESC salir al menú",
                 "tiny", cx, HEIGHT - 80, TEXT_DIM, center=True)
 
     # --- Pantalla del Criadero (elegir 2 padres y criar una cria mejorada) ---
@@ -1444,14 +1777,14 @@ class Game:
         cx = WIDTH // 2
         ui.text(s, self.fonts, "CRIADERO", "title", cx, p.y + 40, GOLD, center=True)
         ui.text(s, self.fonts,
-                "Elegí DOS padres: la cría hereda lo mejor de cada uno y sube sus estadísticas.",
+                "Elige DOS padres: la cría hereda lo mejor de cada uno y sube sus estadísticas.",
                 "small", cx, p.y + 84, TEXT, center=True)
         ui.text(s, self.fonts,
                 f"Oro: {self.gold}   ·   Equipo {len(self.allies)}/{TEAM_MAX}   ·   Clic-derecho libera a un animal",
                 "tiny", cx, p.y + 108, TEXT_DIM, center=True)
 
         if not self.allies:
-            ui.text(s, self.fonts, "No tenes animales. Captura algunos en el modo aventura.",
+            ui.text(s, self.fonts, "No tienes animales. Captura algunos en el modo aventura.",
                     "mid", cx, p.y + 260, TEXT_DIM, center=True)
         rects = self.criadero_row_rects()
         for i, (a, r) in enumerate(zip(self.allies, rects)):
@@ -1505,24 +1838,78 @@ class Game:
         ui.panel(s, panel, fill=(24, 23, 32), border=(96, 90, 116), radius=14)
         cx = WIDTH // 2
         y = panel.y
-        ui.text(s, self.fonts, "HERRERIA", "title", cx, y + 40, GOLD, center=True)
-        ui.text(s, self.fonts, "Mejoras permanentes para tu animal (se conservan entre partidas)",
+        ui.text(s, self.fonts, "Veterinario", "title", cx, y + 40, GOLD, center=True)
+        ui.text(s, self.fonts,
+                "Mejoras permanentes: elige a quién mejorar al comprar",
                 "small", cx, y + 86, TEXT, center=True)
         for i, item in enumerate(HERRERO_ITEMS):
             r = self.herrero_rects()[i]
             hover = r.collidepoint(pygame.mouse.get_pos()) if not self.headless else False
-            level = self.herrero_levels.get(item["key"], 0)
-            price = self.herrero_price(i)
+            price = item["base"]
             can = self.gold >= price
             ui.panel(s, r, fill=(36, 34, 46) if hover else (30, 28, 38),
                      border=GOLD if (can and hover) else (80, 76, 94), radius=10)
             ui.text(s, self.fonts, f"[{i+1}] {item['label']}", "small", r.x + 16, r.y + 10, TEXT)
-            ui.text(s, self.fonts, f"{item['desc']}   (Nv {level})", "tiny", r.x + 16, r.y + 34, TEXT_DIM)
-            ui.text(s, self.fonts, f"{price} Oro", "small", r.right - 16, r.centery,
+            ui.text(s, self.fonts, f"{item['desc']}", "tiny", r.x + 16, r.y + 34, TEXT_DIM)
+            ui.text(s, self.fonts, f"Desde {price} Oro", "small", r.right - 16, r.centery,
                     GOLD if can else HP_RED, center_y=True, align_right=True)
         ui.text(s, self.fonts, f"Oro: {self.gold}", "small", cx, panel.bottom - 54, GOLD, center=True)
         ui.text(s, self.fonts, "1-4 o CLIC para mejorar  |  ESC para volver", "tiny", cx,
                 panel.bottom - 22, TEXT_DIM, center=True)
+
+    # --- Selector de objetivo (humano o un animal concreto) ---
+    def draw_picker(self):
+        pk = self.picker
+        if pk is None:
+            return
+        s = self.screen
+        ui.dim_screen(s, 140)
+        panel, rects = self.picker_rects()
+        ui.panel(s, panel, fill=(24, 23, 32), border=GOLD, radius=14)
+        mode = pk["mode"]
+        item = SHOP_ITEMS[pk["item"]] if mode == "shop" else HERRERO_ITEMS[pk["item"]]
+        title = "¿A quién curar?" if item["key"] == "cura" else "¿A quién mejorar?"
+        ui.text(s, self.fonts, title, "title", panel.centerx, panel.y + 34, GOLD, center=True)
+        ui.text(s, self.fonts, f"{item['label']}: {item['desc']}", "small",
+                panel.centerx, panel.y + 72, TEXT, center=True)
+        p = self.player
+        for i, ((ally, kind), r) in enumerate(zip(pk["targets"], rects)):
+            hover = r.collidepoint(pygame.mouse.get_pos()) if not self.headless else False
+            ui.panel(s, r, fill=(48, 44, 62) if hover else (30, 28, 38),
+                     border=GOLD if hover else (80, 76, 94), radius=9)
+            if ally is None:
+                st = p.form(kind)
+                if p.is_human:
+                    hp, mhp = p.hp, p.max_hp
+                    dmg, spd = p.damage, p.speed
+                else:
+                    hp = st["hp"]
+                    mhp = float(ANIMALS[kind]["hp"]) + st["bonus_hp"]
+                    dmg = ANIMALS[kind]["damage"] + st["bonus_damage"]
+                    spd = ANIMALS[kind]["speed"] + st["bonus_speed"]
+                name = f"{ANIMALS[kind]['nombre']} (humano)"
+            else:
+                hp, mhp = ally.hp, ally.max_hp
+                dmg, spd = ally.damage, ally.speed
+                name = ally.nombre
+                if getattr(ally, "gen", 1) > 1:
+                    name += f"  Gen {ally.gen}"
+            ui.text(s, self.fonts, f"[{i+1}] {name}", "small", r.x + 12, r.y + 5, TEXT)
+            ui.text(s, self.fonts,
+                    f"HP {int(hp)}/{int(mhp)}   DMG {int(dmg)}   VEL {int(spd)}",
+                    "tiny", r.x + 12, r.y + 25, TEXT_DIM)
+            if mode == "herreria":
+                price = self.herrero_price(pk["item"], ally)
+                lvl = self.target_levels(ally).get(item["key"], 0)
+                txt = f"Nv {lvl}  {price} Oro"
+            else:
+                price = item["precio"]
+                txt = f"{price} Oro"
+            ui.text(s, self.fonts, txt, "small", r.right - 12, r.centery,
+                    GOLD if self.gold >= price else HP_RED,
+                    center_y=True, align_right=True)
+        ui.text(s, self.fonts, "1-9 o CLIC para elegir  |  ESC cancelar", "tiny",
+                panel.centerx, panel.bottom - 18, TEXT_DIM, center=True)
 
     # --- Pantalla final de victoria / derrota ---
     def draw_over(self, title, sub, color):

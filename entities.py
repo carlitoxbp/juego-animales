@@ -170,14 +170,14 @@ class Fighter:
 class Player(Fighter):
     def __init__(self, kind, x, y):
         super().__init__(kind, x, y, team="player")
-        # --- Forma base (humano elegido) y mejoras acumuladas ---
-        #     Las mejoras se guardan aparte para poder cambiar de forma
-        #     (humano <-> animal) sin perderlas.
+        # --- Forma humana (vida/mejoras propias) y animal que controlamos ---
+        #     El humano guarda su vida y mejoras en form_state. Cuando el jugador
+        #     controla un animal usa la vida y las estadisticas de ESE aliado,
+        #     asi cada animal conserva su propia vida y sus propias mejoras.
         self.human_kind = kind
-        self.bonus_hp = 0.0
-        self.bonus_damage = 0.0
-        self.bonus_speed = 0.0
-        self.bonus_dash = 0.0
+        self.form_state = {}
+        self.form(kind)
+        self.animal_form = None      # Ally que controlamos (None = humano)
         self.is_human = kind in HUMANS
         self.dash_enabled = not self.is_human   # el humano solo corre
         self.dash_cd = 0.0          # enfriamiento de dash restante
@@ -189,11 +189,19 @@ class Player(Fighter):
         self.poison_t = 0.0          # tiempo de veneno restante (s)
         self.poison_acc = 0.0        # acumulador hasta el proximo tick de veneno
 
-    # --- Cambia la forma del jugador (humano <-> animal) conservando las
-    #     mejoras compradas y la fraccion de vida actual. ---
-    def set_form(self, kind):
+    # --- Estado de la forma HUMANA: vida actual + mejoras propias ---
+    def form(self, kind):
+        st = self.form_state.get(kind)
+        if st is None:
+            st = {"hp": float(ANIMALS[kind]["hp"]),
+                  "bonus_hp": 0.0, "bonus_damage": 0.0,
+                  "bonus_speed": 0.0, "bonus_dash": 0.0}
+            self.form_state[kind] = st
+        return st
+
+    # --- Aplica las constantes (sprite, tamano, ataque) de una especie ---
+    def _apply_kind(self, kind):
         s = ANIMALS[kind]
-        frac = self.hp / self.max_hp if self.max_hp > 0 else 1.0
         self.kind = kind
         self.nombre = s["nombre"]
         self.shape = s["shape"]
@@ -204,33 +212,99 @@ class Player(Fighter):
         self.cooldown = s["cooldown"]
         self.ranged = s["ranged"]
         self.proj_speed = s["proj_speed"]
-        self.max_hp = float(s["hp"]) + self.bonus_hp
-        self.damage = s["damage"] + self.bonus_damage
-        self.speed = s["speed"] + self.bonus_speed
         self.is_human = kind in HUMANS
         self.dash_enabled = not self.is_human
-        self.dash_damage = DASH_DAMAGE + self.bonus_dash
-        self.hp = max(1.0, min(self.max_hp, self.max_hp * max(0.0, frac)))
+
+    def _after_form_change(self):
+        self.dead = self.hp <= 0
+        self.death_ticks = None
         self.hurt = 0.0
         self.flash = 0.0
+        self.attack_timer = 0.0
+        self.dash_t = 0.0
+        self.dash_cd = 0.0
+        self.invuln = max(self.invuln, 0.9)   # respiro al cambiar de forma
 
-    # --- Mejoras permanentes (tienda y herreria) ---
-    def add_max_hp(self, amt):
-        self.bonus_hp += amt
-        self.max_hp += amt
-        self.hp += amt
+    # --- Vuelve al humano elegido (conserva su vida y sus mejoras) ---
+    def set_human_form(self):
+        if self.animal_form is not None:
+            self.animal_form.hp = self.hp
+            self.animal_form = None
+        st = self.form(self.human_kind)
+        self._apply_kind(self.human_kind)
+        s = ANIMALS[self.human_kind]
+        self.max_hp = float(s["hp"]) + st["bonus_hp"]
+        self.damage = s["damage"] + st["bonus_damage"]
+        self.speed = s["speed"] + st["bonus_speed"]
+        self.dash_damage = DASH_DAMAGE + st["bonus_dash"]
+        self.hp = max(0.0, min(self.max_hp, st["hp"]))
+        self._after_form_change()
 
-    def add_damage(self, amt):
-        self.bonus_damage += amt
-        self.damage += amt
+    # --- Toma el cuerpo de un aliado: usa SU vida y SUS estadisticas ---
+    def set_animal_form(self, ally):
+        if self.animal_form is not None and self.animal_form is not ally:
+            self.animal_form.hp = self.hp
+        self._apply_kind(ally.kind)
+        self.animal_form = ally
+        self.max_hp = float(ally.max_hp)
+        self.damage = ally.damage
+        self.speed = ally.speed
+        self.dash_damage = DASH_DAMAGE + getattr(ally, "bonus_dash", 0.0)
+        self.hp = max(0.0, min(self.max_hp, ally.hp))
+        self._after_form_change()
 
-    def add_speed(self, amt):
-        self.bonus_speed += amt
-        self.speed += amt
+    # --- Refresca stats/vida del animal controlado (mejoras, dano del cuerpo) ---
+    def sync_animal_form(self, ally):
+        if self.animal_form is not ally:
+            self.set_animal_form(ally)
+            return
+        self.max_hp = float(ally.max_hp)
+        self.damage = ally.damage
+        self.speed = ally.speed
+        self.dash_damage = DASH_DAMAGE + getattr(ally, "bonus_dash", 0.0)
+        self.hp = max(0.0, min(self.max_hp, ally.hp))
 
-    def add_dash_damage(self, amt):
-        self.bonus_dash += amt
-        self.dash_damage += amt
+    # --- Mantiene sincronizada la vida de la forma actual al recibir dano ---
+    def take_damage(self, amount, ignore_invuln=False):
+        super().take_damage(amount, ignore_invuln)
+        if self.animal_form is not None:
+            self.animal_form.hp = self.hp
+            if self.dead:
+                self.animal_form.dead = True
+                if self.animal_form.death_ticks is None:
+                    self.animal_form.death_ticks = (self.death_ticks
+                                                    or pygame.time.get_ticks())
+        else:
+            self.form(self.kind)["hp"] = self.hp
+
+    # --- Mejoras permanentes del HUMANO (tienda y herreria) ---
+    def add_max_hp(self, amt, kind=None):
+        kind = kind or self.human_kind
+        st = self.form(kind)
+        st["bonus_hp"] += amt
+        st["hp"] = min(float(ANIMALS[kind]["hp"]) + st["bonus_hp"], st["hp"] + amt)
+        if kind == self.kind:
+            self.max_hp += amt
+            self.hp += amt
+            st["hp"] = self.hp
+
+    def add_damage(self, amt, kind=None):
+        kind = kind or self.human_kind
+        self.form(kind)["bonus_damage"] += amt
+        if kind == self.kind:
+            self.damage += amt
+
+    def add_speed(self, amt, kind=None):
+        kind = kind or self.human_kind
+        self.form(kind)["bonus_speed"] += amt
+        if kind == self.kind:
+            self.speed += amt
+
+    def add_dash_damage(self, amt, kind=None):
+        kind = kind or self.human_kind
+        self.form(kind)["bonus_dash"] += amt
+        if kind == self.kind:
+            self.dash_damage += amt
 
     def can_dash(self):
         return self.dash_enabled and not self.dead \
@@ -260,10 +334,18 @@ class Player(Fighter):
             self.dash_t = max(0.0, self.dash_t - dt)
 
     def full_heal(self):
-        # Cura y REVIVE al jugador (al entrar al lobby o empezar una incursion).
+        # Cura y REVIVE solo la forma actual (al entrar al lobby o empezar una
+        # incursion el jugador es el humano). Los animales NO se curan: conservan
+        # la vida con la que pelearon.
         # Tambien limpia el veneno; sin esto el jugador quedaba "dead" tras morir
         # y no podia dashear ni recibir dano de veneno.
         self.hp = self.max_hp
+        if self.animal_form is not None:
+            self.animal_form.hp = self.animal_form.max_hp
+            self.animal_form.dead = False
+            self.animal_form.death_ticks = None
+        else:
+            self.form(self.kind)["hp"] = self.hp
         self.dead = False
         self.death_ticks = None
         self.invuln = 0.0
@@ -499,6 +581,22 @@ class Ally(Fighter):
         self.retarget = 0.0    # tiempo hasta buscar otro objetivo
         self.target = None     # enemigo actual
         self.gen = gen         # generacion (1 = salvaje, sube al criar)
+        self.herreria = {}     # mejoras compradas para ESTE animal (nivel por key)
+        self.bonus_dash = 0.0  # dano extra de dash cuando lo controla el jugador
+
+    # --- Mejoras permanentes aplicadas a este animal en particular ---
+    def add_max_hp(self, amt):
+        self.max_hp += amt
+        self.hp = min(self.max_hp, self.hp + amt)
+
+    def add_damage(self, amt):
+        self.damage += amt
+
+    def add_speed(self, amt):
+        self.speed += amt
+
+    def add_dash_damage(self, amt):
+        self.bonus_dash += amt
 
     def update(self, dt, player, enemies, projectiles):
         self.tick_timers(dt)

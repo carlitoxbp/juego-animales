@@ -110,21 +110,21 @@ ANIMALS = {
     # --- Rata: chica y rapida, enemigo comun ---
     "rata": dict(
         nombre="Rata", shape="rat",
-        hp=58, speed=238, damage=10, radius=11, reach=44, cooldown=0.34,
+        hp=58, speed=258, damage=10, radius=11, reach=44, cooldown=0.34,
         ranged=False, proj_speed=0, body=(112, 106, 116), accent=(72, 68, 78),
         desc="Pequena, rapida y molesta.",
     ),
     # --- Paloma: ataca a distancia ---
     "paloma": dict(
         nombre="Paloma", shape="bird",
-        hp=70, speed=250, damage=13, radius=13, reach=300, cooldown=1.0,
+        hp=40, speed=250, damage=13, radius=13, reach=300, cooldown=1.0,
         ranged=True, proj_speed=380, body=(180, 180, 190), accent=(100, 100, 116),
         desc="Vuela y lanza picotazos a distancia.",
     ),
     # --- Gallina: animal de campo ---
     "gallina": dict(
         nombre="Gallina", shape="hen",
-        hp=80, speed=178, damage=12, radius=13, reach=50, cooldown=0.45,
+        hp=50, speed=178, damage=12, radius=13, reach=50, cooldown=0.45,
         ranged=False, proj_speed=0, body=(238, 236, 230), accent=(214, 78, 62),
         desc="Animal de campo.",
     ),
@@ -138,14 +138,14 @@ ANIMALS = {
     # --- Pez: ataca a distancia ---
     "pez": dict(
         nombre="Pez", shape="fish",
-        hp=90, speed=226, damage=14, radius=14, reach=320, cooldown=0.9,
+        hp=50, speed=226, damage=14, radius=14, reach=320, cooldown=0.9,
         ranged=True, proj_speed=340, body=(92, 168, 214), accent=(52, 112, 156),
         desc="Habita rios y mares.",
     ),
     # --- Ave: ataca a distancia ---
     "ave": dict(
         nombre="Ave", shape="bird",
-        hp=75, speed=262, damage=13, radius=13, reach=320, cooldown=0.85,
+        hp=55, speed=262, damage=13, radius=13, reach=320, cooldown=0.85,
         ranged=True, proj_speed=400, body=(120, 150, 210), accent=(70, 96, 150),
         desc="Senora del cielo.",
     ),
@@ -161,21 +161,27 @@ GANG = ["hombre", "mujer"]
 STREET_POOL = ["rata", "rata", "gato", "paloma", "callejero"]
 
 # --- Reglas de captura ---
-TEAM_MAX = 10            # maximo de animales en tu equipo
+TEAM_MAX = 4            # maximo de animales en tu equipo
 CAPTURE_RANGE = 78      # distancia a la que podes capturar (px)
-CAPTURE_HP_FRAC = 1.35  # hay que bajarle la vida a este % (o menos) para capturar
+CAPTURE_HP_FRAC = 0.5  # hay que bajarle la vida a este % (o menos) para capturar
 
 # ============================================================================
 # DASH - habilidad activa de los perros (tecla SHIFT o Q)
 #   Embestida rapida: dano en el impacto + invulnerabilidad breve
 # ============================================================================
-DASH_COOLDOWN = 0.6     # segundos hasta poder volver a dasear
+DASH_COOLDOWN = 1.0     # segundos hasta poder volver a dasear
 DASH_TIME = 0.16        # duracion del dash (s)
 DASH_SPEED = 820        # velocidad de la embestida (px/s)
 DASH_DAMAGE = 64        # dano de la embestida
 DASH_KNOCK = 300        # empuje que aplica a lo que golpea
 DASH_REACH = 16         # px extra de radio para impactar
-DASH_INVULN = 0.06      # invulnerabilidad extra tras el dash (s)
+DASH_INVULN = 0.6      # invulnerabilidad extra tras el dash (s)
+
+# ============================================================================
+# VISTA PREVIA DE LA PUERTA - al acercarte a una puerta abierta se ve una
+#   miniatura de la sala vecina (con sus enemigos) antes de cruzar.
+# ============================================================================
+DOOR_PEEK_DIST = 100   # distancia al centro de la puerta para mostrar la vista
 
 # ============================================================================
 # PAUSA DE REACCION - al entrar a una sala los enemigos se quedan quietos
@@ -192,7 +198,7 @@ BOSS_CHARGE_MAX = 1.0   # tiempo maximo de carga (s)
 BOSS_ABILITY_CD = 0.5   # enfriamiento entre usos (s)
 BOSS_ABILITY_RANGE = 460  # solo la usa si el jugador esta dentro de esta distancia
 BOSS_ABILITY_MIN = 120  # ...y fuera de esta otra (a corta distancia pelea a melee)
-BOSS_SHOT_DAMAGE = 30   # dano del proyectil del jefe
+BOSS_SHOT_DAMAGE = 50   # dano del proyectil del jefe
 BOSS_SHOT_SPEED = 330   # velocidad del proyectil (px/s)
 BOSS_SHOT_SIZE = 10     # radio del proyectil
 BOSS_SHOT_COLOR = (255, 96, 64)   # color del proyectil (naranja/rojo)
@@ -202,8 +208,8 @@ BOSS_SHOT_COLOR = (255, 96, 64)   # color del proyectil (naranja/rojo)
 # ============================================================================
 COIN_RADIUS = 7             # tamano de la moneda
 COIN_MAGNET = 95            # distancia a la que la moneda se acerca al jugador
-COIN_MIN = 50                # monedas minimas por enemigo comun
-COIN_MAX = 100                # monedas maximas por enemigo comun
+COIN_MIN = 5                # monedas minimas por enemigo comun
+COIN_MAX = 20                # monedas maximas por enemigo comun
 BOSS_COINS = 200             # monedas que suelta el jefe
 
 # ============================================================================
@@ -218,14 +224,14 @@ BOSS_COINS = 200             # monedas que suelta el jefe
 # ============================================================================
 OBSTACLES = {
     "caja": dict(
-        nombre="Caja", radius=20, hp=30, w=40, h=36,
+        nombre="Caja", radius=20, hp=18, w=40, h=36,
         body=(168, 118, 62), accent=(110, 74, 38),
         coin_min=1, coin_max=3,
     ),
     "carton": dict(
         nombre="Carton", radius=17, hp=18, w=34, h=28,
         body=(198, 168, 122), accent=(148, 120, 78),
-        coin_min=1, coin_max=2,
+        coin_min=1, coin_max=3,
     ),
     "basurero": dict(
         nombre="Basurero", radius=19, hp=45, w=36, h=40,
@@ -269,7 +275,7 @@ BOSS_JUMP_DAMAGE = 60        # dano del golpe al jugador
 BOSS_ALLY_DAMAGE_MULT = 2.5  # multiplicador de dano a los aliados
 
 # --- Distancia maxima para abrir una tienda haciendo clic en el NPC ---
-SHOP_RANGE = 170
+SHOP_RANGE = 100
 
 # ============================================================================
 # NPCS: personajes no jugadores que aparecen en las salas.
@@ -308,10 +314,10 @@ DUNGEON_NPCS = ["mercader", "viajero"]
 #   precio-> costo en monedas
 #   desc  -> descripcion
 SHOP_ITEMS = [
-    dict(key="cura",  label="Pocion",    precio=10, desc="Restaura toda la vida"),
-    dict(key="vida",  label="Vitalidad", precio=20, desc="+25 vida maxima"),
+    dict(key="cura",  label="Pocion",    precio=5, desc="Restaura toda la vida"),
+    dict(key="vida",  label="Vitalidad", precio=10, desc="+25 vida maxima"),
     dict(key="danio", label="Fuerza",    precio=20, desc="+2 de dano"),
-    dict(key="vel",   label="Botas",     precio=20, desc="+18 velocidad"),
+    dict(key="vel",   label="Velocidad",     precio=10, desc="+18 velocidad"),
 ]
 
 # ============================================================================
@@ -336,7 +342,7 @@ BREED_MUTATION_MULT = 1.6      # cuanto se multiplica la mejora si muta
 # ============================================================================
 HERRERO_ITEMS = [
     dict(key="hp",    label="Coraza",    base=20, step=30, amount=25, desc="+25 vida maxima"),
-    dict(key="danio", label="Garras",    base=70, step=30, amount=4,  desc="+4 dano"),
+    dict(key="danio", label="Garras",    base=70, step=30, amount=4,  desc="+4 daño"),
     dict(key="vel",   label="Reflejos",  base=40, step=25, amount=14, desc="+14 velocidad"),
-    dict(key="dash",  label="Embestida", base=50, step=35, amount=15, desc="+15 dano de dash"),
+    dict(key="dash",  label="Embestida", base=50, step=35, amount=15, desc="+15 daño de tu enbestida y +15 de empuje"),
 ]
