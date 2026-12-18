@@ -199,8 +199,8 @@ def custom_map_image(slot):
 
 
 # ============================================================================
-# tileset_image: unica hoja de tiles TILESET.* en assets/mapas (piso, muros y
-# decoraciones). Resultado cacheado por zona (None si no hay).
+# tileset_image: hoja de tiles del mapa en assets/mapas (piso, muros y
+# decoraciones). Acepta TILESET.* o roguelikeCity*.*. Cacheado por zona.
 # ============================================================================
 def tileset_image():
     zone = settings.ZONE
@@ -211,12 +211,20 @@ def tileset_image():
         entries = sorted(os.listdir(MAPS_DIR))
     except OSError:
         entries = []
+    names = []
     for name in entries:
         stem, ext = os.path.splitext(name)
-        if stem.lower() == "tileset" and ext.lower() in (".png", ".jpg", ".jpeg", ".bmp"):
-            img = load_image(os.path.join(MAPS_DIR, name))
-            if img is not None:
-                break
+        low = stem.lower()
+        if ext.lower() not in (".png", ".jpg", ".jpeg", ".bmp"):
+            continue
+        if low == "tileset":
+            names.insert(0, name)   # prioridad a TILESET.*
+        elif low.startswith("roguelikecity"):
+            names.append(name)
+    for name in names:
+        img = load_image(os.path.join(MAPS_DIR, name))
+        if img is not None:
+            break
     _tileset_cache[zone] = img
     return img
 

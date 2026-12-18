@@ -67,11 +67,18 @@ def _fit(img, size):
     return pygame.transform.smoothscale(img, size)
 
 
-# --- _sheet: hoja de tiles activa (o None si no hay) ---
+# --- _sheet: hoja de tiles activa (o None si no hay / no es compatible) ---
 def _sheet():
     if not _ASSETS:
         return None
-    return assets.tileset_image()
+    img = assets.tileset_image()
+    if img is None:
+        return None
+    # Las coordenadas TS_* estan calibradas para la hoja TILESET (1024x1024).
+    # Otras hojas (p.ej. roguelikeCity) no coinciden: caer al dibujo procedural.
+    if img.get_width() < 900 or img.get_height() < 900:
+        return None
+    return img
 
 
 # --- _clean_crop: recorta la hoja y quita la grilla de referencia (20x20)

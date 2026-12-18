@@ -9,7 +9,7 @@
 ## Assets
 - `assets.ensure_dirs()` (via `assets.py`) creates `animales/` and `mapas/` if missing. Run from repo root so relative paths resolve.
 - Runtime assets live under `assets/`. `art.py`, `recortar_sheet.py`, `sprites.py`, `tiles.py` handle sheets/slicing/loading. Don't modify `preview_*.png` (reference only).
-- Tileset del escenario: unico archivo `assets/mapas/TILESET.*` (JPEG 1024x1024), cargado con `assets.tileset_image()`. La hoja trae una grilla de referencia 20x20 que `tiles._clean_crop()` quita interpolando al recortar. `tiles.py` saca de ahi el piso (`TS_FLOOR_RECT`, bloque de texturas escalado a la sala), los muros (`TS_WALL_RECT`, panel de ladrillo) y las decoraciones (`TS_PROPS`, fondo `(30,30,29)` vuelto transparente por inundacion desde los bordes). Si falta el archivo, cae al dibujo procedural; `custom_map_image("fondo"/"muro")` en `assets/mapas/calle_fondo.*`/`calle_muro.*` sigue teniendo prioridad.
+- Tileset del escenario: `assets.tileset_image()` carga `assets/mapas/TILESET.*` (o `roguelikeCity*`). El recorte/props (`TS_*`, hoja 1024x1024, grilla 20x20 limpiada por `_clean_crop()`) está calibrado para `TILESET.*`; si no hay tileset compatible (p. ej. hoja de otro tamaño), cae al dibujo procedural. `custom_map_image("fondo"/"muro")` sigue teniendo prioridad.
 - Sprite customization (high-signal): game supports custom PNG sprites in `assets/animales/<animal>/` with direction/state subfolders. Order: `muerte > daño recibido > daño > caminar`. For horizontal, use only `derecha/` (flipped automatically for left); `izquierda/` overrides if present. Frames numbered `1.png,2,...` (sorted numerically). Read `assets/animales/_LEEME_PRIMERO.txt` for exact structure.
 
 ## Architecture
