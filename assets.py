@@ -3,7 +3,7 @@
 # ----------------------------------------------------------------------------
 # Busca imagenes que el usuario puso en assets/ y las carga:
 #   assets/animales/   -> sprites de animales (reemplazan el dibujo procedural)
-#   assets/mapas/      -> fondos/muros de zona (solo si DEV_MODE)
+#   assets/mapas/      -> fondos/muros y TILESET.* (piso, muros y decoraciones)
 #
 # Formatos de nombre aceptados para un animal "callejero":
 #   - assets/animales/callejero.png                (un solo frame)
@@ -25,6 +25,7 @@ MAPS_DIR = os.path.join(ASSETS_DIR, "mapas")
 _animal_cache = {}
 _dir_cache = {}     # cache de frames por (kind, direccion)
 _map_cache = {}
+_tileset_cache = {}  # cache del tileset por zona (None si no hay)
 
 
 def ensure_dirs():
@@ -197,8 +198,32 @@ def custom_map_image(slot):
     return img
 
 
+# ============================================================================
+# tileset_image: unica hoja de tiles TILESET.* en assets/mapas (piso, muros y
+# decoraciones). Resultado cacheado por zona (None si no hay).
+# ============================================================================
+def tileset_image():
+    zone = settings.ZONE
+    if zone in _tileset_cache:
+        return _tileset_cache[zone]
+    img = None
+    try:
+        entries = sorted(os.listdir(MAPS_DIR))
+    except OSError:
+        entries = []
+    for name in entries:
+        stem, ext = os.path.splitext(name)
+        if stem.lower() == "tileset" and ext.lower() in (".png", ".jpg", ".jpeg", ".bmp"):
+            img = load_image(os.path.join(MAPS_DIR, name))
+            if img is not None:
+                break
+    _tileset_cache[zone] = img
+    return img
+
+
 def reload_all():
     # Vacia las caches (util tras cambiar archivos en caliente)
     _animal_cache.clear()
     _dir_cache.clear()
     _map_cache.clear()
+    _tileset_cache.clear()

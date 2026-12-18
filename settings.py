@@ -42,6 +42,12 @@ ZONE = "calle"              # zona actual; elige que imagenes de mapa cargar
 import pygame
 PLAY_RECT = pygame.Rect(WALL_T, WALL_T, WIDTH - 2 * WALL_T, HEIGHT - 2 * WALL_T)
 
+# --- Camara que sigue al personaje controlado (humano o animal) ---
+CAM_ZOOM = 1.5               # aumento de la vista (1 = se ve toda la sala)
+CAM_ZOOM_PULSO = 0.10        # cuanto se abre la camara al cambiar de control
+CAM_SMOOTH = 8.0             # velocidad de seguimiento normal
+CAM_TRANSITION = 0.55        # duracion (s) de la transicion al cambiar de control
+
 # ============================================================================
 # ANIMALS: catalogo de todos los animales del juego.
 # Cada animal es un dict con:
@@ -176,6 +182,27 @@ DASH_DAMAGE = 64        # dano de la embestida
 DASH_KNOCK = 300        # empuje que aplica a lo que golpea
 DASH_REACH = 16         # px extra de radio para impactar
 DASH_INVULN = 0.6      # invulnerabilidad extra tras el dash (s)
+
+# ============================================================================
+# PIEDRAS Y PALOS - compensacion del humano por no tener dash.
+#   Solo el humano puede recogerlos del piso y lanzarlos (clic derecho o F).
+#   Salen SOLO con poca probabilidad al romper cajas o basureros (dificil de
+#   farmear). Se guardan en el inventario del humano y se pierden al empezar
+#   una partida nueva.
+# ============================================================================
+THROW_MAX_STONES = 5       # maximo de piedras que puede cargar el humano
+THROW_MAX_STICKS = 4       # maximo de palos que puede cargar el humano
+THROW_COOLDOWN = 0.45      # segundos entre lanzamientos
+THROW_STONE_DAMAGE = 100   # dano de una piedra
+THROW_STONE_SPEED = 560    # velocidad de la piedra (px/s)
+THROW_STONE_RADIUS = 6     # tamano de la piedra al volar
+THROW_STONE_KNOCK = 190    # empuje de la piedra al impactar
+THROW_STICK_DAMAGE = 100   # dano de un palo
+THROW_STICK_SPEED = 690    # velocidad del palo (px/s)
+THROW_STICK_RADIUS = 5     # radio de colision del palo
+THROW_STICK_KNOCK = 90     # empuje del palo al impactar
+PICKUP_RADIUS = 10         # radio para recoger una piedra/palo del piso
+THROW_DROP_CHANCE = 0.12   # probabilidad por obstaculo roto de soltar piedra/palo
 
 # ============================================================================
 # VISTA PREVIA DE LA PUERTA - al acercarte a una puerta abierta se ve una

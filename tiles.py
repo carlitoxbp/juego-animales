@@ -26,12 +26,279 @@ BRICK_D = (44, 40, 52)     # junta/mortero del ladrillo
 BRICK_L = (74, 70, 84)     # ladrillo claro
 _floor_tex = None          # cache de la textura del piso
 
+# --- Tileset (assets/mapas/TILESET.*) ---
+# La hoja trae una grilla de referencia de 20x20 celdas; se quita al recortar.
+TS_GRID = 20
+TS_FLOOR_RECT = (25, 25, 492, 337)      # bloque de texturas (vereda, asfalto, ladrillo)
+TS_WALL_RECT = (255, 392, 230, 118)     # panel de ladrillo para los muros
+TS_BG = (30, 30, 29)                    # color de fondo de la hoja (se vuelve transparente)
+TS_KEY_TOL = 26                         # tolerancia para recortar el fondo de los props
+# nombre -> (rect en la hoja, escala, peso, margen extra al ubicarlo)
+TS_PROPS = {
+    "fence":        ((537, 273, 176, 75), 0.55, 1.0, 18),
+    "fence_broken": ((729, 273, 120, 74), 0.55, 0.8, 16),
+    "trashbags":    ((882, 278, 120, 70), 0.50, 1.4, 14),
+    "garbage":      ((835, 383, 70, 63), 0.55, 1.3, 14),
+    "barrel":       ((828, 494, 36, 61), 0.70, 0.9, 12),
+    "panel":        ((892, 690, 112, 105), 0.50, 0.8, 16),
+    "panel2":       ((870, 869, 140, 139), 0.45, 0.6, 18),
+    "cage":         ((420, 681, 82, 83), 0.55, 0.8, 16),
+    "woodcage":     ((419, 781, 80, 83), 0.58, 0.6, 16),
+    "crate":        ((530, 783, 75, 76), 0.62, 0.0, 14),
+    "carton":       ((624, 702, 75, 62), 0.58, 0.0, 14),
+    "dumpster":     ((927, 372, 72, 75), 0.60, 0.0, 16),
+    "bowl_blue":    ((416, 885, 41, 29), 0.60, 0.9, 10),
+    "bowl_orange":  ((466, 889, 38, 25), 0.60, 0.7, 10),
+    "tire":         ((416, 932, 86, 43), 0.55, 1.0, 12),
+    "bottle":       ((828, 565, 28, 43), 0.60, 0.8, 8),
+}
+# Props que NO se usan como decoracion: son sprites de obstaculos rompibles
+TS_OBSTACLE_PROPS = ("crate", "carton", "dumpster")
+_ts_floor = None
+_ts_walls = None
+_ts_props = {}
+_ts_shadows = {}
+
 
 # --- _fit: escala una imagen a "size" (suaviza si hay que reducir mucho) ---
 def _fit(img, size):
     if img.get_width() <= size[0] and img.get_height() <= size[1]:
         return pygame.transform.scale(img, size)
     return pygame.transform.smoothscale(img, size)
+
+
+# --- _sheet: hoja de tiles activa (o None si no hay) ---
+def _sheet():
+    if not _ASSETS:
+        return None
+    return assets.tileset_image()
+
+
+# --- _clean_crop: recorta la hoja y quita la grilla de referencia (20x20)
+#     interpolando las lineas claras con los pixeles vecinos ---
+def _clean_crop(rect):
+    sheet = _sheet()
+    if sheet is None:
+        return None
+    rect = pygame.Rect(rect).clip(sheet.get_rect())
+    out = sheet.subsurface(rect).copy()
+    fw, fh = sheet.get_size()
+    w, h = out.get_size()
+    for i in range(1, TS_GRID):
+        gx = int(i * fw / TS_GRID)
+        lx0, lx1 = gx - 1 - rect.x, gx + 1 - rect.x
+        if lx1 < 0 or lx0 >= w:
+            continue
+        c0 = max(0, min(w - 1, gx - 3 - rect.x))
+        c1 = max(0, min(w - 1, gx + 3 - rect.x))
+        for y in range(h):
+            a = out.get_at((c0, y))
+            b = out.get_at((c1, y))
+            for lx in range(max(0, lx0), min(w - 1, lx1) + 1):
+                t = (lx - c0) / (c1 - c0) if c1 != c0 else 0
+                out.set_at((lx, y), (
+                    int(a.r + (b.r - a.r) * t),
+                    int(a.g + (b.g - a.g) * t),
+                    int(a.b + (b.b - a.b) * t),
+                ))
+    for i in range(1, TS_GRID):
+        gy = int(i * fh / TS_GRID)
+        ly0, ly1 = gy - 1 - rect.y, gy + 1 - rect.y
+        if ly1 < 0 or ly0 >= h:
+            continue
+        r0 = max(0, min(h - 1, gy - 3 - rect.y))
+        r1 = max(0, min(h - 1, gy + 3 - rect.y))
+        for x in range(w):
+            a = out.get_at((x, r0))
+            b = out.get_at((x, r1))
+            for ly in range(max(0, ly0), min(h - 1, ly1) + 1):
+                t = (ly - r0) / (r1 - r0) if r1 != r0 else 0
+                out.set_at((x, ly), (
+                    int(a.r + (b.r - a.r) * t),
+                    int(a.g + (b.g - a.g) * t),
+                    int(a.b + (b.b - a.b) * t),
+                ))
+    return out
+
+
+# --- _key_quit_fondo: copia un recorte con alfa, volviendo transparente el
+#     fondo liso de la hoja (inundando desde los bordes para no agujerear el
+#     interior de los props) y suavizando el borde ---
+def _key_quit_fondo(crop):
+    w, h = crop.get_size()
+    out = pygame.Surface((w, h), pygame.SRCALPHA)
+    out.blit(crop, (0, 0))
+    br, bg, bb = TS_BG
+    tol = TS_KEY_TOL
+    cols = []
+    for y in range(h):
+        for x in range(w):
+            c = crop.get_at((x, y))
+            cols.append((c[0], c[1], c[2]))
+
+    def dist(i):
+        r, g, b = cols[i]
+        return abs(r - br) + abs(g - bg) + abs(b - bb)
+
+    n = w * h
+    removed = bytearray(n)
+    stack = []
+    for x in range(w):
+        for y in (0, h - 1):
+            i = y * w + x
+            if not removed[i] and dist(i) <= tol:
+                removed[i] = 1
+                stack.append(i)
+    for y in range(h):
+        for x in (0, w - 1):
+            i = y * w + x
+            if not removed[i] and dist(i) <= tol:
+                removed[i] = 1
+                stack.append(i)
+    while stack:
+        i = stack.pop()
+        x = i % w
+        y = i // w
+        for j in ((i - 1) if x > 0 else -1, (i + 1) if x < w - 1 else -1,
+                  (i - w) if y > 0 else -1, (i + w) if y < h - 1 else -1):
+            if j >= 0 and not removed[j] and dist(j) <= tol:
+                removed[j] = 1
+                stack.append(j)
+    for i in range(n):
+        x = i % w
+        y = i // w
+        if removed[i]:
+            out.set_at((x, y), (0, 0, 0, 0))
+            continue
+        edge = ((x > 0 and removed[i - 1]) or (x < w - 1 and removed[i + 1]) or
+                (y > 0 and removed[i - w]) or (y < h - 1 and removed[i + w]))
+        if edge:
+            a = (dist(i) - tol) * 255 // (tol * 2)
+            if a < 255:
+                r, g, b = cols[i]
+                out.set_at((x, y), (r, g, b, max(0, min(255, a))))
+    return out
+
+
+# --- _prop: imagen (escalada y con alfa) de una decoracion del tileset ---
+def _prop(name, flip=False):
+    key = (name, flip)
+    if key in _ts_props:
+        return _ts_props[key]
+    sheet = _sheet()
+    if sheet is None:
+        _ts_props[key] = None
+        return None
+    (rx, ry, rw, rh), scale = TS_PROPS[name][0], TS_PROPS[name][1]
+    crop = _clean_crop((rx, ry, rw, rh))
+    if crop is None:
+        _ts_props[key] = None
+        return None
+    img = _key_quit_fondo(crop)
+    nw = max(1, int(round(img.get_width() * scale)))
+    nh = max(1, int(round(img.get_height() * scale)))
+    img = pygame.transform.smoothscale(img, (nw, nh))
+    if flip:
+        img = pygame.transform.flip(img, True, False)
+    _ts_props[key] = img
+    return img
+
+
+# --- _prop_shadow: sombra ovalada cacheada para sentar los props en el piso ---
+def _prop_shadow(w, h):
+    key = (w, h)
+    sh = _ts_shadows.get(key)
+    if sh is None:
+        sw = max(8, int(w * 0.85))
+        shh = max(6, int(h * 0.18))
+        sh = pygame.Surface((sw, shh), pygame.SRCALPHA)
+        pygame.draw.ellipse(sh, (8, 8, 12, 80), sh.get_rect())
+        _ts_shadows[key] = sh
+    return sh
+
+
+# --- Props usados por los obstaculos destructibles (clave de OBSTACLES) ---
+# clave -> (nombre del prop del tileset, multiplicador de escala, tinte RGB o None)
+OBSTACLE_PROPS = {
+    "caja":     ("crate", 1.0, None),
+    "carton":   ("carton", 1.0, None),
+    "basurero": ("dumpster", 1.0, None),
+}
+
+
+# --- obstacle_prop: sprite (con alfa) de un obstaculo destructible ---
+# Devuelve None si no hay tileset (el obstaculo cae al dibujo procedural).
+def obstacle_prop(kind):
+    info = OBSTACLE_PROPS.get(kind)
+    if info is None or _sheet() is None:
+        return None
+    key = ("obst", kind)
+    if key in _ts_props:
+        return _ts_props[key]
+    name, mult, tint = info
+    img = _prop(name)
+    if img is None:
+        _ts_props[key] = None
+        return None
+    if abs(mult - 1.0) > 1e-3:
+        img = pygame.transform.smoothscale(
+            img, (max(1, int(round(img.get_width() * mult))),
+                  max(1, int(round(img.get_height() * mult)))))
+    if tint is not None:
+        img = img.copy()
+        img.fill((tint[0], tint[1], tint[2], 255), special_flags=pygame.BLEND_RGBA_MULT)
+    _ts_props[key] = img
+    return img
+
+
+def prop_shadow(w, h):
+    return _prop_shadow(w, h)
+
+
+# --- _floor_tileset: arma el piso con el bloque de texturas de la hoja ---
+def _floor_tileset(pr):
+    global _ts_floor
+    if _ts_floor is not None:
+        return _ts_floor
+    crop = _clean_crop(TS_FLOOR_RECT)
+    if crop is None:
+        return None
+    tex = _fit(crop, (pr.width, pr.height))
+    _ts_floor = tex
+    return tex
+
+
+# --- _walls_tileset: capa con los 4 muros de ladrillo + sombra interior ---
+def _walls_tileset():
+    global _ts_walls
+    if _ts_walls is not None:
+        return _ts_walls
+    crop = _clean_crop(TS_WALL_RECT)
+    if crop is None:
+        return None
+    rw, rh = crop.get_size()
+    th = WALL_T
+    tw = max(1, int(round(rw * th / rh)))
+    tile = pygame.transform.smoothscale(crop, (tw, th))
+    layer = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+    strips = (
+        pygame.Rect(0, 0, WIDTH, th),
+        pygame.Rect(0, HEIGHT - th, WIDTH, th),
+        pygame.Rect(0, th, th, HEIGHT - 2 * th),
+        pygame.Rect(WIDTH - th, th, th, HEIGHT - 2 * th),
+    )
+    for r in strips:
+        layer.set_clip(r)
+        _tile_fill(layer, tile, r)
+    layer.set_clip(None)
+    shade = (10, 9, 14, 170)
+    pygame.draw.rect(layer, shade, pygame.Rect(0, th - 6, WIDTH, 6))
+    pygame.draw.rect(layer, shade, pygame.Rect(0, HEIGHT - th, WIDTH, 6))
+    pygame.draw.rect(layer, shade, pygame.Rect(th - 6, th, 6, HEIGHT - 2 * th))
+    pygame.draw.rect(layer, shade, pygame.Rect(WIDTH - th, th, 6, HEIGHT - 2 * th))
+    pygame.draw.rect(layer, (22, 20, 28), pygame.Rect(0, 0, WIDTH, HEIGHT), width=2)
+    _ts_walls = layer
+    return layer
 
 
 # ============================================================================
@@ -49,6 +316,9 @@ def floor_texture():
         custom = assets.custom_map_image("fondo")
         if custom is not None:
             _floor_tex = _fit(custom, (pr.width, pr.height))
+            return _floor_tex
+        if _sheet() is not None:
+            _floor_tex = _floor_tileset(pr)
             return _floor_tex
     # --- 2) Generar asfalto con ruido (se hace chico y se escala) ---
     small = pygame.Surface((pr.width // 4 + 1, pr.height // 4 + 1))
@@ -115,6 +385,10 @@ def draw_walls(surf):
         pygame.draw.rect(surf, (10, 9, 14), pygame.Rect(0, HEIGHT - WALL_T, WIDTH, 6))
         pygame.draw.rect(surf, (10, 9, 14), pygame.Rect(WALL_T - 6, 0, 6, HEIGHT))
         pygame.draw.rect(surf, (10, 9, 14), pygame.Rect(WIDTH - WALL_T, 0, 6, HEIGHT))
+        return
+    # --- Version con tileset de ladrillo ---
+    if _ASSETS and _sheet() is not None:
+        surf.blit(_walls_tileset(), (0, 0))
         return
     # --- Version procedural: ladrillos ---
     surf.fill(BRICK_D, (0, 0, WIDTH, WALL_T))
@@ -192,6 +466,64 @@ def _trash(surf, x, y, rng):
 DECOR_CACHE = {}   # cache de decoracion por sala
 
 
+# --- _ts_room_decor: adornos de una sala usando los props del tileset ---
+# Elige entre 4 y 7 props al azar (con pesos), evitando el centro (spawn),
+# las puertas, los NPCs y los obstaculos ya ubicados en la sala.
+def _ts_room_decor(room, rng, pr):
+    pool = [n for n in TS_PROPS if n not in TS_OBSTACLE_PROPS]
+    pads = [pygame.Rect(WIDTH // 2 - 100, HEIGHT // 2 - 100, 200, 200)]
+    for side in getattr(room, "neighbors", {}):
+        if side == "norte":
+            pads.append(pygame.Rect(WIDTH // 2 - 110, pr.top, 220, 80))
+        elif side == "sur":
+            pads.append(pygame.Rect(WIDTH // 2 - 110, pr.bottom - 80, 220, 80))
+        elif side == "oeste":
+            pads.append(pygame.Rect(pr.left, HEIGHT // 2 - 110, 80, 220))
+        elif side == "este":
+            pads.append(pygame.Rect(pr.right - 80, HEIGHT // 2 - 110, 80, 220))
+    for n in getattr(room, "npcs", []):
+        pads.append(pygame.Rect(n.x - 70, n.y - 70, 140, 140))
+    for o in getattr(room, "obstacles", []):
+        pads.append(pygame.Rect(o.x - 55, o.y - 55, 110, 110))
+    items = []
+    rects = []
+    target = rng.randint(5, 8)
+    for _ in range(target * 4):
+        if len(items) >= target or not pool:
+            break
+        weights = [TS_PROPS[n][2] for n in pool]
+        name = rng.choices(pool, weights)[0]
+        img = _prop(name)
+        if img is None:
+            pool.remove(name)
+            continue
+        w, h = img.get_size()
+        margin = TS_PROPS[name][3]
+        x = rng.randint(pr.left + w // 2 + 8, max(pr.left + w // 2 + 8, pr.right - w // 2 - 8))
+        y = rng.randint(pr.top + h + 8, max(pr.top + h + 8, pr.bottom - 8))
+        rect = pygame.Rect(0, 0, w + margin * 2, h + margin)
+        rect.midbottom = (x, y + margin)
+        if any(rect.colliderect(p) for p in pads):
+            continue
+        if any(rect.colliderect(other) for other in rects):
+            continue
+        rects.append(rect)
+        items.append(("prop", name, x, y, rng.random() < 0.5))
+        pool.remove(name)
+    return items
+
+
+# --- _draw_prop: dibuja un prop del tileset con su sombra en la base ---
+def _draw_prop(surf, name, x, y, flip):
+    img = _prop(name, flip)
+    if img is None:
+        return
+    w, h = img.get_size()
+    sh = _prop_shadow(w, h)
+    surf.blit(sh, (x - sh.get_width() // 2, y - sh.get_height() // 2))
+    surf.blit(img, (x - w // 2, y - h))
+
+
 # --- room_decor: genera (y cachea) la lista de adornos de una sala ---
 # Usa una semilla derivada de (gx, gy) => la misma sala siempre igual.
 def room_decor(room):
@@ -200,6 +532,10 @@ def room_decor(room):
         return DECOR_CACHE[key]
     rng = random.Random((room.gx * 73856093) ^ (room.gy * 19349663))
     pr = PLAY_RECT
+    if _ASSETS and _sheet() is not None:
+        items = _ts_room_decor(room, rng, pr)
+        DECOR_CACHE[key] = items
+        return items
     items = []
     # piedritas
     for _ in range(rng.randint(5, 9)):
@@ -225,7 +561,9 @@ def room_decor(room):
 def draw_decor(surf, room):
     for it in room_decor(room):
         kind = it[0]
-        if kind == "pebble":
+        if kind == "prop":
+            _draw_prop(surf, it[1], it[2], it[3], it[4])
+        elif kind == "pebble":
             _pebble(surf, it[1], it[2], it[3], it[4])
         elif kind == "bone":
             _bone(surf, it[1], it[2], it[3], it[4])

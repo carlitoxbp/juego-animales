@@ -32,6 +32,7 @@ class Room:
         self.enemies = []         # lista de enemigos de la sala
         self.npcs = []            # NPCs de la sala (mercader, viajero...)
         self.coins = []           # monedas caidas en el piso de la sala
+        self.pickups = []         # piedras y palos para que el humano lance
         self.obstacles = []       # obstaculos destructibles (cajas, basureros...)
         self.spawned = False      # ya se generaron sus enemigos?
         self.cleared = True       # la sala esta limpia (sin enemigos)?
@@ -50,6 +51,8 @@ class Room:
         placed = []
 
         # --- Obstaculos destructibles (aparecen tambien en la sala inicial) ---
+        # Las piedras/palos NO aparecen en el piso: solo pueden salir con
+        # cierta probabilidad al romper cajas o basureros (ver game.py).
         from entities import Obstacle
         obs_count = random.randint(OBSTACLE_COUNT_MIN, OBSTACLE_COUNT_MAX)
         door_spots = [door_rect(side) for side in self.neighbors]

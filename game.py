@@ -17,19 +17,23 @@ from settings import (
     ANIMALS, GANG, HUMANS, TEAM_MAX, CAPTURE_RANGE, CAPTURE_HP_FRAC,
     SHOP_ITEMS, SHOP_RANGE, COIN_MIN, COIN_MAX, BOSS_COINS,
     DASH_COOLDOWN, DASH_DAMAGE, DASH_KNOCK, DASH_REACH,
+    THROW_MAX_STONES, THROW_MAX_STICKS, THROW_COOLDOWN, THROW_DROP_CHANCE,
+    THROW_STONE_DAMAGE, THROW_STONE_SPEED, THROW_STONE_RADIUS, THROW_STONE_KNOCK,
+    THROW_STICK_DAMAGE, THROW_STICK_SPEED, THROW_STICK_RADIUS, THROW_STICK_KNOCK,
     BOSS_SHOT_COLOR, BOSS_JUMP_RADIUS,
     HERRERO_ITEMS, BREED_COST_BASE, BREED_COST_STEP,
     TRAP_RADIUS, TRAP_DAMAGE, POISON_TIME, POISON_TICK, POISON_DAMAGE,
     BOSS_DR_PER_ALLY, BOSS_DR_MAX,
     ENEMY_REACT_TIME,
     DOOR_PEEK_DIST,
+    CAM_ZOOM, CAM_ZOOM_PULSO, CAM_SMOOTH, CAM_TRANSITION,
 )
 import art
 import world as worldmod
 import ui
 import sprites
 import tiles
-from entities import (Player, Enemy, Ally, Projectile, Coin, Obstacle, Fighter,
+from entities import (Player, Enemy, Ally, Projectile, Coin, Obstacle, Pickup, Fighter,
                       clamp, dir_from_vec, breed_allies, breed_preview)
 
 # --- Estados posibles del juego ---
@@ -86,6 +90,13 @@ class Game:
         self.time = 0.0
         self.msg = ""
         self.msg_t = 0.0
+        # --- Camara (centro en coordenadas del mundo) ---
+        self.cam_x = WIDTH / 2
+        self.cam_y = HEIGHT / 2
+        self.cam_zoom = CAM_ZOOM
+        self.cam_from = None     # inicio de una transicion de camara
+        self.cam_t = 0.0
+        self.cam_dur = 0.0
 
     # --- Empieza una PARTIDA META nueva: crea al jugador y entra al LOBBY ---
     #     El oro, los aliados y las mejoras viven en el lobby y se conservan
@@ -154,6 +165,79 @@ class Game:
         # en su propia instancia (Ally.herreria).
         return ally.herreria if ally is not None else self.herrero_levels
 
+    # --- Camara que sigue al personaje controlado (humano o animal) ---
+    def cam_clamp(self):
+        z = self.cam_zoom
+        vw, vh = WIDTH / z, HEIGHT / z
+        self.cam_x = (WIDTH / 2 if vw >= WIDTH
+                      else max(vw / 2, min(WIDTH - vw / 2, self.cam_x)))
+        self.cam_y = (HEIGHT / 2 if vh >= HEIGHT
+                      else max(vh / 2, min(HEIGHT - vh / 2, self.cam_y)))
+
+    # --- Centra la camara de golpe en el jugador (cambio de sala/lobby) ---
+    def camera_snap(self):
+        if self.player is None:
+            return
+        self.cam_x, self.cam_y = self.player.x, self.player.y
+        self.cam_from = None
+        self.cam_t = 0.0
+        self.cam_dur = 0.0
+        self.cam_zoom = CAM_ZOOM
+        self.cam_clamp()
+
+    # --- Transicion suave al cambiar de control (humano <-> animal) ---
+    def camera_glide(self):
+        if self.player is None:
+            return
+        self.cam_from = (self.cam_x, self.cam_y)
+        self.cam_t = 0.0
+        self.cam_dur = max(0.01, CAM_TRANSITION)
+        self.cam_zoom = max(1.05, CAM_ZOOM - CAM_ZOOM_PULSO)
+
+    def update_camera(self, dt):
+        if self.player is None:
+            return
+        tx, ty = self.player.x, self.player.y
+        if self.cam_from is not None and self.cam_dur > 0:
+            self.cam_t = min(1.0, self.cam_t + dt / self.cam_dur)
+            e = 1.0 - (1.0 - self.cam_t) ** 3     # ease-out cubic
+            self.cam_x = self.cam_from[0] + (tx - self.cam_from[0]) * e
+            self.cam_y = self.cam_from[1] + (ty - self.cam_from[1]) * e
+            if self.cam_t >= 1.0:
+                self.cam_from = None
+                self.cam_dur = 0.0
+        else:
+            k = 1.0 - math.exp(-CAM_SMOOTH * dt)
+            self.cam_x += (tx - self.cam_x) * k
+            self.cam_y += (ty - self.cam_y) * k
+        kz = 1.0 - math.exp(-CAM_SMOOTH * dt)
+        self.cam_zoom += (CAM_ZOOM - self.cam_zoom) * kz
+        self.cam_clamp()
+
+    # --- Rectangulo visible de la sala (coordenadas del mundo) ---
+    def camera_view(self):
+        z = self.cam_zoom
+        vw, vh = int(round(WIDTH / z)), int(round(HEIGHT / z))
+        vw = max(1, min(WIDTH, vw))
+        vh = max(1, min(HEIGHT, vh))
+        x0 = max(0, min(WIDTH - vw, int(round(self.cam_x - vw / 2))))
+        y0 = max(0, min(HEIGHT - vh, int(round(self.cam_y - vh / 2))))
+        return x0, y0, vw, vh
+
+    # --- Convierte una posicion de pantalla (mouse) a coordenadas del mundo ---
+    def screen_to_world(self, pos):
+        if self.state not in (PLAY, LOBBY):
+            return pos
+        x0, y0, vw, vh = self.camera_view()
+        return (x0 + pos[0] * vw / WIDTH, y0 + pos[1] * vh / HEIGHT)
+
+    # --- Dibuja la sala vista por la camara (con zoom) sobre la pantalla ---
+    def blit_world_camera(self, s, layer, shake=(0, 0)):
+        x0, y0, vw, vh = self.camera_view()
+        crop = layer.subsurface(pygame.Rect(x0, y0, vw, vh))
+        view = pygame.transform.smoothscale(crop, (WIDTH, HEIGHT))
+        s.blit(view, shake)
+
     # --- Cambia de animal activo entre los aliados vivos (rueda / tecla C) ---
     def cycle_active_animal(self, step):
         alive = [i for i, a in enumerate(self.allies) if a.alive]
@@ -201,6 +285,10 @@ class Game:
                         self.flash_msg("No te quedan animales: Oh no tendre que darle palazos XDD")
         elif self.waiting_human is not None:
             self.waiting_human = None
+        # Cambio de control (humano <-> animal o entre animales): la camara
+        # pasa suavemente de uno a otro en vez de saltar.
+        if self.state == PLAY and p.animal_form is not old_animal:
+            self.camera_glide()
 
     # --- El humano espera junto a la puerta mas cercana al jugador ---
     def nearest_door_spot(self):
@@ -275,6 +363,7 @@ class Game:
         self._place_allies()
         self.transition_lock = 0.3
         self.state = LOBBY
+        self.camera_snap()
         self.flash_msg("Hablá con el Portero para iniciar la aventura")
 
     # --- Entra al MODO AVENTURA (dungeon): genera el mundo y baja al jugador ---
@@ -291,11 +380,16 @@ class Game:
         p.x, p.y = WIDTH / 2, HEIGHT / 2 - 60
         self.refresh_player_form()   # en la incursion toma la forma de tu animal
         p.full_heal()                # solo se cura el humano; los animales conservan su vida
+        # Piedras/palos se pierden al empezar una partida (dificil de farmear)
+        p.stones = 0
+        p.sticks = 0
+        p.throw_cd = 0.0
         self.projectiles = []
         self.shop_npc = None
         self._place_allies()
         self.transition_lock = 0.3
         self.state = PLAY
+        self.camera_snap()
         self.flash_msg("Encuentra al jefe y limpia la avenida")
 
     # --- Reinicia la incursion con la MISMA semilla (mismo mundo) ---
@@ -365,6 +459,8 @@ class Game:
                     self.reset()
                 elif e.key in (pygame.K_LSHIFT, pygame.K_RSHIFT, pygame.K_q):
                     self.try_dash()
+                elif e.key == pygame.K_f:
+                    self.try_throw()
                 elif e.key == pygame.K_c:
                     self.cycle_active_animal(1)
             elif self.state == CRIADERO:
@@ -424,6 +520,8 @@ class Game:
                     self.try_capture()
                 elif e.key in (pygame.K_LSHIFT, pygame.K_RSHIFT, pygame.K_q):
                     self.try_dash()
+                elif e.key == pygame.K_f:
+                    self.try_throw()
                 elif e.key == pygame.K_c:
                     self.cycle_active_animal(1)
                 elif e.key == pygame.K_ESCAPE:
@@ -498,12 +596,16 @@ class Game:
                         idx = self.herreria_item_at(e.pos)
                         if idx is not None:
                             self.buy_herreria(idx)
-            elif e.button == 3 and self.state == CRIADERO:
-                self.criadero_release(e.pos)
+            elif e.button == 3:
+                if self.state == CRIADERO:
+                    self.criadero_release(e.pos)
+                elif self.state in (PLAY, LOBBY):
+                    self.try_throw()
 
     # --- Clic en un NPC: abre tienda (mercader) o muestra su frase ---
     def click_npc(self, pos):
         p = self.player
+        pos = self.screen_to_world(pos)   # la camara tiene zoom: pasar a mundo
         for n in self.cur.npcs:
             hit = pygame.Rect(0, 0, n.radius * 2 + 24, n.radius * 3 + 54)
             hit.center = (int(n.x), int(n.y) - 12)
@@ -828,7 +930,7 @@ class Game:
     def aim_pos(self):
         if self.headless:
             return None
-        return pygame.mouse.get_pos()
+        return self.screen_to_world(pygame.mouse.get_pos())
 
     # --- Update general: avanza temporizadores y, si toca, la partida ---
     def update(self, dt):
@@ -845,6 +947,8 @@ class Game:
             self.update_play(dt)
         elif self.state == LOBBY:
             self.update_lobby(dt)
+        if self.state in (PLAY, LOBBY):
+            self.update_camera(dt)
 
     # --- Update del LOBBY: solo el jugador, los aliados y los NPCs se mueven ---
     def update_lobby(self, dt):
@@ -919,6 +1023,17 @@ class Game:
                 self.flash_msg(f"+{c.value} oro")
         self.cur.coins = [c for c in self.cur.coins if not c.dead]
 
+        # Piedras/palos: SOLO el humano puede recogerlos (compensacion por no tener dash)
+        for it in self.cur.pickups:
+            it.update(dt)
+            if not it.dead and p.animal_form is None and p.is_human:
+                if math.hypot(p.x - it.x, p.y - it.y) < p.radius + it.radius:
+                    if p.add_throwable(it.kind):
+                        it.dead = True
+                        self.flash_msg(
+                            f"Recogiste {it.nombre.lower()}  [piedras {p.stones}/{THROW_MAX_STONES} | palos {p.sticks}/{THROW_MAX_STICKS}]")
+        self.cur.pickups = [it for it in self.cur.pickups if not it.dead]
+
         self.separate_all()
 
         for pr in self.projectiles:
@@ -959,7 +1074,16 @@ class Game:
                     cx = o.x + random.uniform(-12, 12)
                     cy = o.y + random.uniform(-12, 12)
                     self.cur.coins.append(Coin(cx, cy, 1))
-                self.flash_msg(f"¡{o.nombre} rota! +{count} oro")
+                msg = f"¡{o.nombre} rota! +{count} oro"
+                # Piedras/palos: SOLO salen (con poca probabilidad) de cajas o basureros.
+                # El humano los recoge para lanzarlos (compensacion por no tener dash).
+                if o.kind in ("caja", "basurero") and random.random() < THROW_DROP_CHANCE:
+                    kind = random.choice(("piedra", "palo"))
+                    px = o.x + random.uniform(-8, 8)
+                    py = o.y + random.uniform(-8, 8)
+                    self.cur.pickups.append(Pickup(kind, px, py))
+                    msg += f"  ·  cayó {'una piedra' if kind == 'piedra' else 'un palo'}"
+                self.flash_msg(msg)
                 if getattr(o, "trapped", False):
                     self.trigger_trap(o)
         # Se queda un momento hecho astillas y luego desaparece
@@ -1023,6 +1147,7 @@ class Game:
                 self.transition_lock = 0.3
             p.invuln = max(p.invuln, 1.2)
             self.waiting_human = None
+            self.camera_glide()   # la camara pasa del animal al humano
             self.set_center("No te quedan animales. Controlas al humano.", 1.6)
             if p.hp <= 0:
                 self.state = LOSE
@@ -1122,6 +1247,38 @@ class Game:
             targets = self.cur.living() + [o for o in self.cur.obstacles if o.alive]
             self.melee_hit(p, targets, p.damage, 1.05)
 
+    # --- Lanzar piedra/palo (solo el humano, compensacion por no tener dash) ---
+    def try_throw(self):
+        p = self.player
+        if self.state not in (PLAY, LOBBY) or p is None or p.dead:
+            return
+        if p.animal_form is not None or not p.is_human:
+            return
+        if p.throw_cd > 0:
+            return
+        kind = p.take_throwable()
+        if kind is None:
+            self.flash_msg("Sin piedras/palos. Rompe cajas o basureros.")
+            return
+        aim = self.aim_pos()
+        ang = p.facing if aim is None else math.atan2(aim[1] - p.y, aim[0] - p.x)
+        if kind == "piedra":
+            pr = Projectile(p.x, p.y, ang, THROW_STONE_SPEED, THROW_STONE_DAMAGE,
+                            "player", (170, 168, 160),
+                            kind="piedra", radius=THROW_STONE_RADIUS,
+                            life=1.2, knock=THROW_STONE_KNOCK)
+        else:
+            pr = Projectile(p.x, p.y, ang, THROW_STICK_SPEED, THROW_STICK_DAMAGE,
+                            "player", (150, 110, 68),
+                            kind="palo", radius=THROW_STICK_RADIUS,
+                            life=1.1, knock=THROW_STICK_KNOCK)
+            pr.spin = 14.0
+        self.projectiles.append(pr)
+        p.throw_cd = THROW_COOLDOWN
+        p.anim = 0.16
+        p.anim_phase = 0.0
+        self.flash_msg(f"Lanzaste {('una piedra' if kind == 'piedra' else 'un palo')} (-1)")
+
     # --- Golpe cuerpo a cuerpo: golpea a los objetivos dentro del alcance
     #     y dentro de un arco de ataque alrededor de "facing" ---
     def melee_hit(self, attacker, targets, damage, arc):
@@ -1158,6 +1315,11 @@ class Game:
                     continue
                 if (pr.x - t.x) ** 2 + (pr.y - t.y) ** 2 <= (pr.radius + t.radius) ** 2:
                     t.take_damage(pr.damage)
+                    knock = getattr(pr, "knock", 0.0)
+                    if knock:
+                        ang = math.atan2(t.y - pr.y, t.x - pr.x)
+                        t.knock_x = math.cos(ang) * knock
+                        t.knock_y = math.sin(ang) * knock
                     pr.dead = True
                     if pr.team == "enemy":
                         self.shake = min(0.5, self.shake + 0.2)
@@ -1209,6 +1371,7 @@ class Game:
                     a.y = p.y + math.sin(ang) * (a.radius + p.radius + 22)
                     a.clamp_room()
                 self.transition_lock = 0.3
+                self.camera_snap()          # nueva sala: camara en la entrada
                 self.refresh_player_form()   # sala nueva: el animal entra a limpiar
                 self.flash_msg(f"Sala  ·  Guardias: {len(self.cur.living())}")
                 if self.cur.start:
@@ -1306,7 +1469,7 @@ class Game:
             ui.text(s, self.fonts, a["nombre"], "mid", cx, rect.y + 130, TEXT, center=True)
             ui.text(s, self.fonts, f"[{i+1}]", "small", cx, rect.y + 152, GOLD, center=True)
             if kind in HUMANS:
-                ui.text(s, self.fonts, "Solo correr y defiendete si es necesario", "tiny", cx, rect.y + 170, TEXT_DIM, center=True)
+                ui.text(s, self.fonts, "Corre y pelea (sin dash)", "tiny", cx, rect.y + 170, TEXT_DIM, center=True)
             statx = rect.x + 24
             statw = rect.width - 48
             yy = rect.y + 198
@@ -1328,7 +1491,7 @@ class Game:
             shake = (random.uniform(-mag, mag), random.uniform(-mag, mag))
         layer = pygame.Surface((WIDTH, HEIGHT))
         self.draw_room(layer)
-        s.blit(layer, shake)
+        self.blit_world_camera(s, layer, shake)
         self.draw_hud()
 
         # --- Vista previa de la sala vecina al acercarse a una puerta abierta ---
@@ -1485,9 +1648,26 @@ class Game:
             pygame.draw.circle(s, (238, 200, 96), (x, y + int(bob)), c.radius)
             pygame.draw.circle(s, (255, 230, 150), (x, y + int(bob)), c.radius - 2)
 
+        # Piedras/palos en el piso (solo el humano los puede recoger)
+        for it in self.cur.pickups:
+            it.draw(s)
+
         for prj in self.projectiles:
-            pygame.draw.circle(s, (240, 240, 220), (int(prj.x), int(prj.y)), prj.radius)
-            pygame.draw.circle(s, prj.color, (int(prj.x), int(prj.y)), prj.radius - 2)
+            if getattr(prj, "kind", None) == "piedra":
+                pygame.draw.circle(s, (58, 56, 54), (int(prj.x), int(prj.y)), prj.radius)
+                pygame.draw.circle(s, (150, 148, 140), (int(prj.x), int(prj.y)), max(1, prj.radius - 2))
+                pygame.draw.circle(s, (210, 208, 198), (int(prj.x) - 2, int(prj.y) - 2), 2)
+            elif getattr(prj, "kind", None) == "palo":
+                ang = getattr(prj, "rot", 0.0)
+                dx = math.cos(ang) * 10
+                dy = math.sin(ang) * 10
+                p1 = (int(prj.x - dx), int(prj.y - dy))
+                p2 = (int(prj.x + dx), int(prj.y + dy))
+                pygame.draw.line(s, (92, 62, 36), p1, p2, 5)
+                pygame.draw.line(s, (160, 118, 72), p1, p2, 2)
+            else:
+                pygame.draw.circle(s, (240, 240, 220), (int(prj.x), int(prj.y)), prj.radius)
+                pygame.draw.circle(s, prj.color, (int(prj.x), int(prj.y)), prj.radius - 2)
 
         # Se dibujan tambien los que estan muriendo (para ver su animacion)
         for e in self.cur.enemies:
@@ -1694,6 +1874,13 @@ class Game:
             label = "DASH [SHIFT]" if ready else f"DASH {f.dash_cd:.1f}s"
             ui.text(s, self.fonts, label, "tiny", dbar.centerx, dbar.centery,
                     WHITE, center=True)
+        elif getattr(f, "is_human", False):
+            # El humano no tiene dash: compensa lanzando piedras/palos
+            stones = getattr(self.player, "stones", 0)
+            sticks = getattr(self.player, "sticks", 0)
+            ui.text(s, self.fonts,
+                    f"Piedras {stones}/{THROW_MAX_STONES}  Palos {sticks}/{THROW_MAX_STICKS}  [F / clic der]",
+                    "tiny", panel.x + 64, panel.y + 68, TEXT_DIM)
 
         # Indicador de veneno (trampas de basurero)
         if getattr(f, "poison_t", 0.0) > 0:

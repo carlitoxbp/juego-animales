@@ -15,6 +15,7 @@ import pygame
 from settings import (
     ANIMALS, HUMANS, PLAY_RECT, NPCS, COIN_RADIUS, COIN_MAGNET, OBSTACLES, TRAP_CHANCE,
     DASH_COOLDOWN, DASH_TIME, DASH_SPEED, DASH_INVULN, DASH_DAMAGE,
+    THROW_MAX_STONES, THROW_MAX_STICKS, PICKUP_RADIUS,
     BOSS_CHARGE_MIN, BOSS_CHARGE_MAX, BOSS_ABILITY_CD, BOSS_ABILITY_RANGE,
     BOSS_ABILITY_MIN, BOSS_SHOT_DAMAGE, BOSS_SHOT_SPEED, BOSS_SHOT_SIZE,
     BOSS_SHOT_COLOR,
@@ -188,6 +189,10 @@ class Player(Fighter):
         self.dash_damage = DASH_DAMAGE   # dano del dash (el Herrero lo mejora)
         self.poison_t = 0.0          # tiempo de veneno restante (s)
         self.poison_acc = 0.0        # acumulador hasta el proximo tick de veneno
+        # --- Piedras y palos: SOLO el humano los recoge y los lanza ---
+        self.stones = 0              # piedras cargadas
+        self.sticks = 0              # palos cargados
+        self.throw_cd = 0.0          # enfriamiento entre lanzamientos (s)
 
     # --- Estado de la forma HUMANA: vida actual + mejoras propias ---
     def form(self, kind):
@@ -310,6 +315,34 @@ class Player(Fighter):
         return self.dash_enabled and not self.dead \
             and self.dash_cd <= 0 and self.dash_t <= 0
 
+    # --- Recoge una piedra o un palo (False si no puede: no es humano / lleno) ---
+    def add_throwable(self, kind):
+        if self.animal_form is not None or self.is_human is False:
+            return False
+        if kind == "piedra":
+            if self.stones >= THROW_MAX_STONES:
+                return False
+            self.stones += 1
+            return True
+        if kind == "palo":
+            if self.sticks >= THROW_MAX_STICKS:
+                return False
+            self.sticks += 1
+            return True
+        return False
+
+    # --- El humano consume el proyectil que va a lanzar (None si no tiene) ---
+    def take_throwable(self):
+        if self.animal_form is not None:
+            return None
+        if self.stones > 0:
+            self.stones -= 1
+            return "piedra"
+        if self.sticks > 0:
+            self.sticks -= 1
+            return "palo"
+        return None
+
     def start_dash(self, dx=0.0, dy=0.0):
         # Lanza la embestida hacia (dx,dy) o, sin direccion, hacia donde apunta
         mag = math.hypot(dx, dy)
@@ -332,6 +365,8 @@ class Player(Fighter):
             self.invuln = max(0.0, self.invuln - dt)
         if self.dash_t > 0:
             self.dash_t = max(0.0, self.dash_t - dt)
+        if self.throw_cd > 0:
+            self.throw_cd = max(0.0, self.throw_cd - dt)
 
     def full_heal(self):
         # Cura y REVIVE solo la forma actual (al entrar al lobby o empezar una
@@ -723,7 +758,8 @@ def breed_allies(a, b):
 # Projectile: disparo que viaja en linea recta y hace dano al chocar.
 # ============================================================================
 class Projectile:
-    def __init__(self, x, y, ang, speed, damage, team, color):
+    def __init__(self, x, y, ang, speed, damage, team, color,
+                 kind=None, radius=6, life=1.6, knock=0.0):
         self.x = float(x)
         self.y = float(y)
         self.vx = math.cos(ang) * speed
@@ -731,18 +767,60 @@ class Projectile:
         self.damage = damage
         self.team = team          # de quien es (no golpea a su propio equipo)
         self.color = color
-        self.radius = 6
-        self.life = 1.6           # segundos de vida
+        self.radius = radius
+        self.life = life          # segundos de vida
         self.dead = False
+        self.kind = kind          # "piedra" / "palo" / None
+        self.knock = knock        # empuje al impactar
+        self.rot = ang            # rotacion visual (palo girando)
+        self.spin = 0.0           # velocidad de giro visual (rad/s)
 
     def update(self, dt):
         self.x += self.vx * dt
         self.y += self.vy * dt
         self.life -= dt
+        self.rot += self.spin * dt
         # Muere al agotar su vida o al salir de la habitacion
         pr = PLAY_RECT
         if self.life <= 0 or self.x < pr.left or self.x > pr.right or self.y < pr.top or self.y > pr.bottom:
             self.dead = True
+
+
+# ============================================================================
+# Pickup: piedra o palo tirado en el piso. SOLO el humano puede recogerlo
+# (caminando por encima) y luego lanzarlo con clic derecho o la tecla F.
+# ============================================================================
+class Pickup:
+    def __init__(self, kind, x, y):
+        self.kind = kind          # "piedra" / "palo"
+        self.nombre = "Piedra" if kind == "piedra" else "Palo"
+        self.x = float(x)
+        self.y = float(y)
+        self.radius = PICKUP_RADIUS
+        self.t = random.uniform(0, math.tau)
+        self.dead = False
+
+    def update(self, dt):
+        self.t += dt * 3.0
+
+    def draw(self, s):
+        x, y = int(self.x), int(self.y + math.sin(self.t) * 1.6)
+        # Sombra
+        sh = pygame.Surface((self.radius * 2 + 8, max(6, self.radius + 4)), pygame.SRCALPHA)
+        pygame.draw.ellipse(sh, (0, 0, 0, 80), sh.get_rect())
+        s.blit(sh, sh.get_rect(center=(x, int(self.y) + self.radius - 2)))
+        if self.kind == "piedra":
+            pygame.draw.circle(s, (54, 52, 50), (x, y), self.radius)
+            pygame.draw.circle(s, (128, 126, 120), (x, y), self.radius - 2)
+            pygame.draw.circle(s, (176, 174, 166), (x - 2, y - 2), max(1, self.radius // 3))
+        else:
+            pygame.draw.line(s, (74, 50, 30), (x - 10, y + 5), (x + 10, y - 5), 5)
+            pygame.draw.line(s, (138, 98, 58), (x - 10, y + 4), (x + 10, y - 6), 3)
+            pygame.draw.circle(s, (160, 118, 72), (x + 10, y - 6), 2)
+        # Destello dorado para que se vea sobre el asfalto
+        gl = pygame.Surface((10, 10), pygame.SRCALPHA)
+        pygame.draw.circle(gl, (238, 200, 96, 210), (5, 5), 2)
+        s.blit(gl, (x - 5, y - self.radius - 9))
 
 
 # ============================================================================
@@ -827,6 +905,42 @@ class Obstacle:
 
     def draw(self, s):
         x, y = int(self.x), int(self.y)
+        # --- Sprite del tileset (si hay hoja de tiles) ---
+        try:
+            import tiles
+            img = tiles.obstacle_prop(self.kind)
+        except Exception:
+            tiles = None
+            img = None
+        if img is not None:
+            w, h = img.get_size()
+            # Al morir se achica y oscurece (igual que la version procedural)
+            if self.dead:
+                t = 1.0
+                if self.death_ticks is not None:
+                    t = max(0.0, 1.0 - (pygame.time.get_ticks() - self.death_ticks) / 500.0)
+                if t <= 0:
+                    return
+                sw = max(4, int(w * t))
+                sh = max(3, int(h * t))
+                spr = pygame.transform.smoothscale(img, (sw, sh))
+                k = int(70 + 140 * t)
+                spr.fill((k, k, k, 255), special_flags=pygame.BLEND_RGBA_MULT)
+                s.blit(spr, spr.get_rect(midbottom=(x, y + h // 2)))
+                return
+            # Temblor leve al recibir dano
+            dx = int(math.sin(pygame.time.get_ticks() * 0.05 + self.wob) * self.hurt * 2)
+            cx = x + dx
+            sh = tiles.prop_shadow(w, h)
+            s.blit(sh, sh.get_rect(center=(cx, y + h // 2 - 4)))
+            spr = img
+            if self.flash > 0.02:
+                v = int(150 * self.flash)
+                spr = img.copy()
+                spr.fill((v, v, v, 0), special_flags=pygame.BLEND_RGB_ADD)
+            s.blit(spr, spr.get_rect(center=(cx, y)))
+            return
+        # --- Dibujo procedural (sin tileset) ---
         # Sombra
         shadow = pygame.Surface((self.radius * 2 + 8, self.radius + 6), pygame.SRCALPHA)
         pygame.draw.ellipse(shadow, (0, 0, 0, 80), shadow.get_rect())
